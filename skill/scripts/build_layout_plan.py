@@ -238,15 +238,15 @@ def build_layout_plan(
     num_layers = max(1, len(layers))
     max_per_layer = max((len(b) for b in layers), default=1)
 
-    # Choose canvas size guaranteeing strict target orientation (portrait H > W, landscape W > H)
+    # Choose high-res canvas size (>=1200px min dim) guaranteeing strict target orientation
     if target_orientation == "portrait":
-        canvas_w = max(1100, min(1600, 320 * max_per_layer + 260))
-        min_h = int(math.ceil(canvas_w * 1.32))
-        canvas_h = max(min_h, 250 * num_layers + 300)
+        canvas_w = max(1200, min(1680, 340 * max_per_layer + 280))
+        min_h = int(math.ceil(canvas_w * 1.35))
+        canvas_h = max(min_h, 270 * num_layers + 320)
     else:
-        canvas_h = max(950, min(1400, 230 * max_per_layer + 260))
+        canvas_h = max(1200, min(1500, 260 * max_per_layer + 280))
         min_w = int(math.ceil(canvas_h * 1.38))
-        canvas_w = max(min_w, 320 * num_layers + 300)
+        canvas_w = max(min_w, 340 * num_layers + 320)
 
     # Inherit palette from original image
     bg_hex = image_info.get("estimated_bg_hex") or "#FFFFFF"
@@ -271,18 +271,18 @@ def build_layout_plan(
 
     if target_orientation == "portrait":
         layer_step = usable_h / max(1, num_layers)
-        box_h = min(135.0, max(78.0, layer_step * 0.48))
+        box_h = min(175.0, max(92.0, layer_step * 0.44))
         for lv, bucket in enumerate(layers):
             k = len(bucket)
             col_step = usable_w / max(1, k)
-            box_w = min(360.0, max(180.0, col_step * 0.72))
+            box_w = min(430.0, max(210.0, col_step * 0.72))
             cy = margin_top + (lv + 0.5) * layer_step
             accent = accent_hexes[lv % len(accent_hexes)]
             for slot, nid in enumerate(bucket):
                 cx = margin_x + (slot + 0.5) * col_step
                 n_meta = node_by_id[nid]
                 border_hex = n_meta.get("color") or accent
-                fill_hex = _tint_hex(border_hex, 0.87)
+                fill_hex = _tint_hex(border_hex, 0.80)
                 box = {
                     "x": round(cx - box_w / 2.0, 2),
                     "y": round(cy - box_h / 2.0, 2),
@@ -306,18 +306,18 @@ def build_layout_plan(
                 })
     else:
         layer_step = usable_w / max(1, num_layers)
-        box_w = min(290.0, max(165.0, layer_step * 0.54))
+        box_w = min(360.0, max(195.0, layer_step * 0.56))
         for lv, bucket in enumerate(layers):
             k = len(bucket)
             row_step = usable_h / max(1, k)
-            box_h = min(135.0, max(76.0, row_step * 0.64))
+            box_h = min(170.0, max(90.0, row_step * 0.56))
             cx = margin_x + (lv + 0.5) * layer_step
             accent = accent_hexes[lv % len(accent_hexes)]
             for slot, nid in enumerate(bucket):
                 cy = margin_top + (slot + 0.5) * row_step
                 n_meta = node_by_id[nid]
                 border_hex = n_meta.get("color") or accent
-                fill_hex = _tint_hex(border_hex, 0.87)
+                fill_hex = _tint_hex(border_hex, 0.80)
                 box = {
                     "x": round(cx - box_w / 2.0, 2),
                     "y": round(cy - box_h / 2.0, 2),
@@ -367,6 +367,7 @@ def build_layout_plan(
             "type": e["type"],
             "label": e["label"],
             "corrected": bool(e.get("corrected", False)),
+            "previous_direction": str(e.get("previous_direction") or ""),
             "note": e.get("note", ""),
             "is_back_edge": is_back,
             "layer_span": layer_span,
@@ -419,12 +420,14 @@ def _compile_layout_prompt(plan: dict[str, Any]) -> str:
     )
 
     lines: list[str] = [
-        "Redraw and relayout the provided scientific relationship diagram (/input/original.png) with 100% EXACT directed arrows, complete node retention, and clean non-overlapping spacing.",
+        "Redraw and relayout this scientific relationship diagram using TWO reference images with strict role separation:",
+        "- Reference Image 1 (/input/original.png): VISUAL STYLE REFERENCE ONLY (inherit color palette, typography feel, scientific tone, and card aesthetics). DO NOT copy its old layout orientation or old wrong arrows.",
+        "- Reference Image 2 (/app/work/layout_blueprint.png): STRICT TOPOLOGY, ORIENTATION & ARROW-DIRECTION BLUEPRINT. Follow its exact node layer positions, canvas orientation, and EVERY arrowhead direction & endpoint 100% verbatim.",
         "",
         "=== 1. TARGET CANVAS & ORIENTATION (MANDATORY) ===",
         f"- Output orientation: {orient_label}",
         f"- Visual style inheritance: Preserve the scientific illustration aesthetic, background ({plan['palette']['background_hex']}), and color family ({', '.join(plan['palette']['accent_hexes'][:4])}) from /input/original.png.",
-        "- Margins: Leave at least 6% clean margin on all four sides; zero cropped text or clipped boxes.",
+        "- Margins: Leave at least 7% clean margin on all four sides; zero cropped text or clipped boxes.",
         "",
         "=== 2. COMPLETE NODE INVENTORY BY LAYER (DO NOT DROP OR MERGE ANY NODE) ===",
     ]

@@ -117,8 +117,8 @@ def _draw_inhibition_tbar(
     end: tuple[float, float],
     rad: float,
     color: str,
-    bar_half_len: float = 10.0,
-    lw: float = 2.6,
+    bar_half_len: float = 14.0,
+    lw: float = 3.6,
 ) -> None:
     """Draw a perpendicular flat T-bar at the target endpoint for inhibition edges."""
     dx = end[0] - start[0]
@@ -221,32 +221,32 @@ def render_diagram(
         )
         ax.add_patch(card)
 
-        max_chars = max(10, int(bw / 11.5))
+        max_chars = max(10, int(bw / 11.0))
         main_txt = _wrap_label(n["label"], max_chars)
         sub_txt = _wrap_label(n.get("subtitle", ""), max_chars + 4)
 
         if sub_txt:
             ax.text(
                 box["cx"],
-                box["cy"] - bh * 0.14,
+                box["cy"] - bh * 0.15,
                 main_txt,
                 ha="center",
                 va="center",
-                fontsize=max(10.5, min(13.5, bw / 19.0)),
+                fontsize=max(11.5, min(14.5, bw / 18.0)),
                 fontweight="bold",
                 color="#0F172A",
-                linespacing=1.2,
+                linespacing=1.22,
                 zorder=4,
             )
             ax.text(
                 box["cx"],
-                box["cy"] + bh * 0.22,
+                box["cy"] + bh * 0.23,
                 sub_txt,
                 ha="center",
                 va="center",
-                fontsize=max(8.5, min(10.5, bw / 24.0)),
+                fontsize=max(9.2, min(11.2, bw / 23.0)),
                 color="#475569",
-                linespacing=1.15,
+                linespacing=1.18,
                 zorder=4,
             )
         else:
@@ -256,10 +256,10 @@ def render_diagram(
                 main_txt,
                 ha="center",
                 va="center",
-                fontsize=max(10.5, min(14.0, bw / 18.0)),
+                fontsize=max(11.5, min(15.0, bw / 17.5)),
                 fontweight="bold",
                 color="#0F172A",
-                linespacing=1.22,
+                linespacing=1.24,
                 zorder=4,
             )
 
@@ -310,9 +310,9 @@ def render_diagram(
         if etype == "inhibition":
             arrowstyle = "-"
         elif etype == "bidirectional":
-            arrowstyle = "<|-|>,head_length=8.5,head_width=5.0"
+            arrowstyle = "<|-|>,head_length=12.0,head_width=7.0"
         else:
-            arrowstyle = "-|>,head_length=9.0,head_width=5.2"
+            arrowstyle = "-|>,head_length=12.5,head_width=7.5"
 
         patch = FancyArrowPatch(
             posA=start,
@@ -320,10 +320,10 @@ def render_diagram(
             arrowstyle=arrowstyle,
             connectionstyle=f"arc3,rad={rad}",
             color=edge_color,
-            linewidth=2.3,
+            linewidth=3.0,
             linestyle=linestyle,
             shrinkA=2.0,
-            shrinkB=4.0 if etype != "inhibition" else 5.0,
+            shrinkB=4.5 if etype != "inhibition" else 5.5,
             zorder=5,
         )
         ax.add_patch(patch)
@@ -331,30 +331,34 @@ def render_diagram(
         if etype == "inhibition":
             _draw_inhibition_tbar(ax, start, end, rad, edge_color)
 
-        # Edge label pill positioned along curve midpoint
+        # Edge label white pill badge with slight stagger along curve to avoid sibling collisions
         elabel = str(e.get("label") or "").strip()
         if elabel:
             dx = end[0] - start[0]
             dy = end[1] - start[1]
-            # arc3 midpoint offset (note y-axis is inverted, so sign matches matplotlib arc3)
-            mx = 0.5 * (start[0] + end[0]) - 0.5 * rad * dy
-            my = 0.5 * (start[1] + end[1]) + 0.5 * rad * dx
+            t_pos = 0.5
+            if len(in_list) > 1 or len(out_list) > 1:
+                rank_in = in_list.index(idx) if len(in_list) > 1 else out_list.index(idx)
+                t_pos = 0.42 + 0.16 * (rank_in % 2)
+            mx = start[0] + t_pos * dx - 0.5 * rad * dy
+            my = start[1] + t_pos * dy + 0.5 * rad * dx
             ax.text(
                 mx,
                 my,
                 _wrap_label(elabel, 18),
                 ha="center",
                 va="center",
-                fontsize=8.8,
-                color="#1E293B",
+                fontsize=9.6,
+                fontweight="medium",
+                color="#0F172A",
                 bbox=dict(
-                    boxstyle="round,pad=0.25",
-                    facecolor=bg_hex,
+                    boxstyle="round,pad=0.32",
+                    facecolor="#FFFFFF",
                     edgecolor=edge_color,
-                    linewidth=0.9,
-                    alpha=0.94,
+                    linewidth=1.1,
+                    alpha=0.97,
                 ),
-                zorder=7,
+                zorder=8,
             )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

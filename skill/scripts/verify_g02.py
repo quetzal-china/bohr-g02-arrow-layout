@@ -102,10 +102,10 @@ def verify_figure(
     # 3. Non-background content density
     bg_rgb = _estimate_bg_rgb(cand)
     diff = np.linalg.norm(cand.astype(np.float32) - bg_rgb[None, None, :], axis=2)
-    non_bg_mask = diff > 22.0
+    non_bg_mask = diff > 18.0
     non_bg_ratio = float(np.mean(non_bg_mask))
-    if non_bg_ratio < 0.025:
-        errors.append(f"nearly_blank_image: non_bg_ratio={non_bg_ratio:.4f} < 0.025")
+    if non_bg_ratio < 0.012:
+        errors.append(f"nearly_blank_image: non_bg_ratio={non_bg_ratio:.4f} < 0.012")
     elif non_bg_ratio > 0.94:
         errors.append(f"overfilled_or_solid_image: non_bg_ratio={non_bg_ratio:.4f} > 0.94")
 

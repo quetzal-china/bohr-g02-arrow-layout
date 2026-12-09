@@ -451,7 +451,10 @@ def parse_relations(raw_data: Any) -> dict[str, Any]:
             or e.get("old_target")
             or str(e.get("status", "")).lower() in ("fixed", "corrected", "reversed", "changed")
         )
-        note = str(e.get("note") or e.get("reason") or e.get("issue") or e.get("previous_direction") or "").strip()
+        prev_dir = str(e.get("previous_direction") or "").strip()
+        if not prev_dir and (e.get("old_source") or e.get("old_target")):
+            prev_dir = f"{e.get('old_source', '?')} -> {e.get('old_target', '?')}"
+        note = str(e.get("note") or e.get("reason") or e.get("issue") or prev_dir or "").strip()
 
         norm_edges.append({
             "id": str(e.get("id") or f"E{idx:02d}"),
@@ -460,6 +463,7 @@ def parse_relations(raw_data: Any) -> dict[str, Any]:
             "type": _normalize_edge_type(str(raw_type)),
             "label": label,
             "corrected": corrected_flag,
+            "previous_direction": prev_dir,
             "note": note,
         })
 

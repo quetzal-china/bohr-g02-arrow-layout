@@ -297,3 +297,121 @@ def test_zero_cv2_regression(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         mod = _load_module(mod_name)
         assert mod is not None
+
+
+def test_dual_reference_blueprint_and_prompt_contract(tmp_path: Path) -> None:
+    """Verify dual-reference prompt contract and >=1200px publication-grade layout_blueprint.png."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "G02-BLUEPRINT", "title": "双参考图蓝图测试"}, ensure_ascii=False), encoding="utf-8")
+    (in_dir / "task.md").write_text("横版转竖版，修正汇聚箭头方向。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [{"id": "U1", "label": "Upstream A"}, {"id": "U2", "label": "Upstream B"}, {"id": "HUB", "label": "Central Hub"}],
+            "edges": [
+                {"id": "E1", "source": "U1", "target": "HUB", "label": "activates", "corrected": True, "previous_direction": "HUB -> U1"},
+                {"id": "E2", "source": "U2", "target": "HUB", "label": "co-activates", "corrected": True, "previous_direction": "HUB -> U2"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, prompt = build_layout_plan.build_layout_plan(report)
+    assert "Reference Image 1 (/input/original.png)" in prompt
+    assert "Reference Image 2 (/app/work/layout_blueprint.png)" in prompt
+    assert "DO NOT copy its old layout orientation or old wrong arrows" in prompt
+
+    blueprint_path = tmp_path / "layout_blueprint.png"
+    render_res = render_fallback.render_diagram(plan, blueprint_path)
+    assert render_res["status"] == "OK"
+    assert min(render_res["width"], render_res["height"]) >= 1200
+    assert render_res["height"] > render_res["width"]
+
+    verify_res = verify_g02.verify_figure(blueprint_path, original_path=orig_png, target_orientation="portrait")
+    assert verify_res["status"] == "PASS", f"Blueprint verify failed: {verify_res}"
+
+
+def test_changes_md_completeness_and_contract_validation(tmp_path: Path) -> None:
+    """Verify changes.md has full before->after arrow comparison table and write_g02_outputs rejects corrupted PNG."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+    write_outputs = _load_module("write_g02_outputs")
+
+    in_dir = tmp_path / "input"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    in_dir.mkdir()
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    case_path = in_dir / "case.json"
+    case_path.write_text(
+        json.dumps({
+            "case_id": "G02-CHANGES",
+            "title": "对照表与契约完整性测试",
+            "output_root": str(out_dir),
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "changes": {"type": "path", "required": True, "value": "changes.md"},
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (in_dir / "task.md").write_text("竖版重排并修正反向箭头。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [{"id": "A", "label": "Node Alpha"}, {"id": "B", "label": "Node Beta"}],
+            "edges": [{"id": "E01", "source": "A", "target": "B", "label": "drives", "corrected": True, "previous_direction": "B -> A"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    plan_path = work_dir / "layout_plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Corrupted PNG must be rejected
+    bad_fig = out_dir / "figure.png"
+    bad_fig.write_bytes(b"not-a-valid-png-image")
+    with pytest.raises(FileNotFoundError, match="invalid image"):
+        write_outputs.write_outputs(case_json_path=case_path, output_dir=out_dir, layout_plan_path=plan_path)
+
+    # Render valid PNG and verify complete changes.md + result.json
+    render_fallback.render_diagram(plan, bad_fig)
+    verify_res = verify_g02.verify_figure(bad_fig, original_path=orig_png, layout_plan_path=plan_path)
+    verify_path = work_dir / "verify_report.json"
+    verify_path.write_text(json.dumps(verify_res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    res = write_outputs.write_outputs(
+        case_json_path=case_path,
+        output_dir=out_dir,
+        layout_plan_path=plan_path,
+        verify_report_path=verify_path,
+        render_method="dual_reference_image_gen",
+        vlm_notes="VLM confirmed 2/2 nodes and E01 arrowhead strictly pointing A -> B.",
+    )
+    assert res["status"] == "OK"
+    md = (out_dir / "changes.md").read_text(encoding="utf-8")
+    assert "原方向 / 问题" in md
+    assert "B -> A" in md
+    assert "Node Alpha → Node Beta" in md
+    assert "VLM confirmed 2/2 nodes" in md
+    result_json = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert result_json == {"case_id": "G02-CHANGES", "figure": "figure.png", "changes": "changes.md"}

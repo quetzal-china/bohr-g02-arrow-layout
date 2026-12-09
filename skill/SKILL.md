@@ -62,20 +62,21 @@ python3 /skills/weekly-skill/scripts/build_layout_plan.py \
 
 Consult `references/LAYOUT_AND_ARROW_RULES.md` for unambiguous arrow phrasing, converging/branching spacing, and cycle routing conventions.
 
-### Step 3 — Generate `/app/output/figure.png`
-1. **Primary path (platform image-generation / editing model)**: If `resources.image_gen_tools` is non-empty:
-   - First optionally render a deterministic structural guide image to `/app/work/layout_guide.png` using `render_layout_fallback.py` (helps image models nail exact portrait/landscape geometry and zero arrow inversions).
-   - Call the declared platform image-generation/editing model with `/input/original.png` as visual style reference (and `/app/work/layout_guide.png` if multi-image reference is supported), passing `/app/work/layout_prompt.txt` and matching the target portrait/landscape aspect ratio from `layout_plan.json`.
-   - Save the generated image to `/app/output/figure.png`.
-2. **Deterministic fallback path (`render_layout_fallback.py`)**: If `environment/resources.yaml` provides no image-generation tool, OR if repeated image-model generations still invert arrows or drop nodes, render a publication-grade vector-crisp PNG directly from `layout_plan.json`:
+### Step 3 — Generate Dual-Reference Blueprint & `/app/output/figure.png`
+1. **ALWAYS render the deterministic topological blueprint first**:
+   ```bash
+   python3 /skills/weekly-skill/scripts/render_layout_fallback.py \
+     --layout-plan /app/work/layout_plan.json \
+     --output /app/work/layout_blueprint.png
+   ```
+   `/app/work/layout_blueprint.png` is a high-resolution (≥1200px) publication-grade structural reference locking the exact target orientation (`portrait`/`TB` or `landscape`/`LR`), every node box, and every authoritative directed arrow (`source -> target`, converging fans, branching, inhibition T-bars, bidirectional heads).
+2. **Primary path (platform image-generation / editing model with Dual-Reference Conditioning)**: If `resources.image_gen_tools` is non-empty:
+   - Pass **BOTH** `/input/original.png` (visual style, color palette & aesthetic reference ONLY) **AND** `/app/work/layout_blueprint.png` (strict spatial layout, orientation & 100% authoritative arrow-direction blueprint) together with `/app/work/layout_prompt.txt` to the declared image-generation model.
+   - Match the target portrait/landscape aspect ratio from `layout_plan.json` and save the result to `/app/output/figure.png`.
+   - *(If the platform image tool only accepts one reference image, pass `/app/work/layout_blueprint.png` so arrow geometry is locked while describing the visual palette via `/app/work/layout_prompt.txt`.)*
+3. **Deterministic fallback path**: If `environment/resources.yaml` provides no image-generation tool, OR if the image model still inverts arrows or drops nodes after retries, copy `/app/work/layout_blueprint.png` directly to `/app/output/figure.png` to guarantee 100% arrow and layout accuracy.
 
-```bash
-python3 /skills/weekly-skill/scripts/render_layout_fallback.py \
-  --layout-plan /app/work/layout_plan.json \
-  --output /app/output/figure.png
-```
-
-### Step 4 — Quantitative Layout Audit & Optional VLM/OCR Read-Back
+### Step 4 — Quantitative Audit & Mandatory Multi-Round VLM/OCR Read-Back
 Run `verify_g02.py` (zero `cv2`) to audit `/app/output/figure.png` against `layout_plan.json` and `/input/original.png`:
 
 ```bash
@@ -87,9 +88,12 @@ python3 /skills/weekly-skill/scripts/verify_g02.py \
 ```
 
 Check `/app/work/verify_report.json`:
-- `status == "PASS"` — confirms strict target orientation (`H > W` for portrait/TB, `W > H` for landscape/LR), resolution >= 480px, non-blank content density, zero 2px edge clipping, multiple distinct visual components, and palette harmony.
-- **If `resources.vlm_ocr_tools` is non-empty**: Call the environment's VLM/OCR tool on `/app/output/figure.png` to verify EVERY node label is present and spelled accurately, and EVERY arrow head points strictly from `source` to `target` (especially reversed/converging/inhibition edges).
-- **Iterate up to 2–3 rounds** if `verify_g02.py` returns `FAIL` or VLM/OCR detects an inverted arrow, missing node, or overlapping label: refine the prompt (or fall back to `render_layout_fallback.py`) and re-verify.
+- `status == "PASS"` — confirms strict target orientation (`H > W` for portrait/TB, `W > H` for landscape/LR), resolution ≥ 480px, non-blank content density, zero 2px edge clipping, distinct visual components, and palette harmony.
+- **Mandatory VLM/OCR Read-Back (whenever `resources.vlm_ocr_tools` is non-empty)**: Inspect `/app/output/figure.png` and verify all 3 items strictly against `/input/relations.json`:
+  1. **Node Completeness**: Total node count and every node name are 100% present and legible.
+  2. **Arrowhead Direction Fidelity**: For EVERY directed edge `source -> target`, the pointed arrowhead (or flat inhibition T-bar) lands strictly on `target` — pay extra attention to corrected/reversed and converging arrows!
+  3. **Layout & Legibility**: Overall orientation (portrait vs landscape) matches target with zero text occlusion or overlapping labels.
+- **Multi-Round Self-Correction (up to 3 rounds)**: If `verify_g02.py` returns `FAIL` OR any VLM/OCR check fails, immediately regenerate with tightened prompt + `/app/work/layout_blueprint.png` and re-verify. If an image model still fails arrow fidelity after 3 rounds, promote `/app/work/layout_blueprint.png` to `/app/output/figure.png` and re-verify so 100% accuracy is delivered.
 
 ### Step 5 — Write `changes.md` & Contract-Validated `result.json`
 Once `/app/output/figure.png` passes verification, run `write_g02_outputs.py`:

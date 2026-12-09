@@ -67,8 +67,8 @@ def _build_changes_md(
 
     lines.extend([
         "",
-        "## 3. 有向关系与箭头方向校正清单",
-        "| 边 ID | 起点 (Source) | 终点 (Target) | 关系类型 | 边标签 | 几何朝向 | 备注 |",
+        "## 3. 有向关系与箭头方向校正对照表",
+        "| 边 ID | 原方向 / 问题 | 修正后方向 (Source → Target) | 关系类型 | 边标签 | 几何朝向 | 备注 |",
         "|---|---|---|---|---|---|---|",
     ])
 
@@ -82,11 +82,15 @@ def _build_changes_md(
             tags.append("分支边")
         if e.get("is_back_edge"):
             tags.append("环路反馈边")
-        if e.get("note"):
+        if e.get("note") and e.get("note") != e.get("previous_direction"):
             tags.append(str(e["note"]))
         note_str = "；".join(tags) if tags else "按输入关系保留"
+        prev_col = str(e.get("previous_direction") or "").strip()
+        if not prev_col:
+            prev_col = "原图方向/端点异常（需校正）" if e.get("corrected") else "原图关系保持"
+        fixed_col = f"{e.get('source_label', e['source'])} → {e.get('target_label', e['target'])}"
         lines.append(
-            f"| `{e['id']}` | {e.get('source_label', e['source'])} | {e.get('target_label', e['target'])} "
+            f"| `{e['id']}` | {prev_col} | {fixed_col} "
             f"| `{e.get('type', 'directed')}` | {e.get('label') or '-'} | {e.get('direction_phrase', '-')} | {note_str} |"
         )
 
@@ -155,6 +159,15 @@ def write_outputs(
             fpath = Path(val) if Path(val).is_absolute() else (out_root / val)
             if required and (not fpath.exists() or fpath.stat().st_size == 0):
                 missing_or_empty.append(f"{key} -> {fpath}")
+            elif fpath.exists() and fpath.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                # Verify image header is valid and non-corrupted
+                from PIL import Image
+
+                try:
+                    with Image.open(fpath) as im:
+                        im.verify()
+                except Exception as exc:
+                    missing_or_empty.append(f"{key} -> invalid image {fpath} ({exc})")
 
     if missing_or_empty:
         raise FileNotFoundError(
