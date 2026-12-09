@@ -1,0 +1,299 @@
+"""End-to-end and unit regression tests for G02 skill scripts (zero cv2)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = ROOT_DIR / "skill" / "scripts"
+
+
+def _load_module(name: str):
+    path = SCRIPTS_DIR / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_sample_diagram(path: Path, width: int, height: int, bg: tuple[int, int, int] = (248, 250, 252)) -> None:
+    img = Image.new("RGB", (width, height), bg)
+    draw = ImageDraw.Draw(img)
+    # Draw several colored boxes and lines to give realistic palette and non-blank content
+    palette = [(43, 92, 143), (46, 125, 111), (184, 107, 43), (107, 78, 140)]
+    cols = 4 if width >= height else 2
+    rows = 1 if width >= height else 3
+    idx = 0
+    for r in range(rows):
+        for c in range(cols):
+            x0 = int(width * (0.08 + c * (0.84 / cols)))
+            y0 = int(height * (0.15 + r * (0.70 / rows)))
+            x1 = int(x0 + width * (0.65 / cols))
+            y1 = int(y0 + height * (0.45 / rows))
+            col = palette[idx % len(palette)]
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(235, 242, 248), outline=col, width=4)
+            idx += 1
+    draw.line([(width * 0.2, height * 0.5), (width * 0.8, height * 0.5)], fill=(51, 65, 85), width=4)
+    img.save(path, format="PNG")
+
+
+def test_g02_r01_landscape_to_portrait_converging_e2e(tmp_path: Path) -> None:
+    """G02-R01 style: landscape -> portrait (TB) with reversed converging arrow correction."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+    write_outputs = _load_module("write_g02_outputs")
+
+    in_dir = tmp_path / "input"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    in_dir.mkdir()
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    case_json = {
+        "case_id": "G02-R01",
+        "topic_id": "G02",
+        "title": "TFEE 机制图反向汇聚箭头校正与竖排",
+        "output_contract": {
+            "figure": {"type": "path", "required": True, "value": "figure.png"},
+            "changes": {"type": "path", "required": True, "value": "changes.md"},
+        },
+        "output_root": str(out_dir),
+    }
+    (in_dir / "case.json").write_text(json.dumps(case_json, ensure_ascii=False, indent=2), encoding="utf-8")
+    (in_dir / "task.md").write_text(
+        "请将原横版 TFEE 机制图重排为竖版（从上到下），并修正反向汇聚箭头：两个上游因素应指向核心 TFEE 节点，再指向下游效应。",
+        encoding="utf-8",
+    )
+    (in_dir / "capability_scope.json").write_text(
+        json.dumps({"allowed": ["arrow_direction_fix", "portrait_relayout"], "forbid_drop_nodes": True}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    relations_json = {
+        "target_layout": "portrait",
+        "nodes": [
+            {"id": "N1", "label": "Thermal Fluctuation", "subtitle": "上游热扰动"},
+            {"id": "N2", "label": "Electronic Coupling", "subtitle": "电子耦合"},
+            {"id": "N3", "label": "TFEE Core Mechanism", "subtitle": "核心汇聚节点"},
+            {"id": "N4", "label": "Enhanced Transport", "subtitle": "下游输运增强"},
+        ],
+        "edges": [
+            {"id": "E1", "source": "N1", "target": "N3", "type": "directed", "label": "驱动", "corrected": True, "previous_direction": "N3 -> N1"},
+            {"id": "E2", "source": "N2", "target": "N3", "type": "directed", "label": "协同汇聚", "corrected": True, "previous_direction": "N3 -> N2"},
+            {"id": "E3", "source": "N3", "target": "N4", "type": "directed", "label": "促进"},
+        ],
+    }
+    (in_dir / "relations.json").write_text(json.dumps(relations_json, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Step 1: inspect
+    report = inspect_g02.inspect_case(in_dir)
+    assert report["case_id"] == "G02-R01"
+    assert report["image"]["orientation"] == "landscape"
+    assert report["target_layout"]["orientation"] == "portrait"
+    assert report["target_layout"]["flow_direction"] == "TB"
+    assert report["relations"]["node_count"] == 4
+    assert report["relations"]["edge_count"] == 3
+
+    # Step 2: build layout plan & prompt
+    plan, prompt = build_layout_plan.build_layout_plan(report)
+    assert plan["target_orientation"] == "portrait"
+    assert plan["canvas"]["height"] > plan["canvas"]["width"]
+    assert "N3" in plan["stats"]["converging_nodes"]
+    assert plan["stats"]["corrected_edge_count"] == 2
+    assert "STRICT VERTICAL / PORTRAIT" in prompt
+    assert "CRITICAL CORRECTION" in prompt
+
+    plan_path = work_dir / "layout_plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Step 3: render fallback
+    fig_path = out_dir / "figure.png"
+    render_res = render_fallback.render_diagram(plan, fig_path)
+    assert render_res["status"] == "OK"
+    assert fig_path.exists() and fig_path.stat().st_size > 1000
+
+    # Step 4: verify
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, layout_plan_path=plan_path)
+    assert verify_res["status"] == "PASS", f"Verify failed: {verify_res}"
+    assert verify_res["actual_orientation"] == "portrait"
+    assert verify_res["metrics"]["height"] > verify_res["metrics"]["width"]
+    verify_path = work_dir / "verify_report.json"
+    verify_path.write_text(json.dumps(verify_res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Step 5: write outputs
+    out_res = write_outputs.write_outputs(
+        case_json_path=in_dir / "case.json",
+        output_dir=out_dir,
+        layout_plan_path=plan_path,
+        verify_report_path=verify_path,
+        render_method="deterministic_fallback",
+    )
+    assert out_res["status"] == "OK"
+    result_data = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert result_data["case_id"] == "G02-R01"
+    assert result_data["figure"] == "figure.png"
+    assert result_data["changes"] == "changes.md"
+
+    changes_text = (out_dir / "changes.md").read_text(encoding="utf-8")
+    assert "TFEE Core Mechanism" in changes_text
+    assert "重点校正" in changes_text
+    assert "汇聚边" in changes_text
+
+
+def test_portrait_to_landscape_branching_multischema(tmp_path: Path) -> None:
+    """Portrait -> Landscape (LR) with alternative relations.json schema (entities/connections/from/to/shorthand)."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=900, height=1400)
+
+    (in_dir / "case.json").write_text(
+        json.dumps({"case_id": "G02-T02", "title": "竖版转横版分支流程图"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (in_dir / "task.md").write_text("将竖版图调整为横版（从左到右）排布，保持全部分支关系。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "entities": ["Sample Prep", "LC-MS Separation", "Pathway A", "Pathway B"],
+            "connections": [
+                {"from": "Sample Prep", "to": "LC-MS Separation", "label": "inject"},
+                "LC-MS Separation -> Pathway A: Branch 1",
+                "LC-MS Separation --> Pathway B: Indirect",
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    assert report["target_layout"]["orientation"] == "landscape"
+    assert report["target_layout"]["flow_direction"] == "LR"
+    assert report["relations"]["node_count"] == 4
+    assert report["relations"]["edge_count"] == 3
+
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    assert plan["canvas"]["width"] > plan["canvas"]["height"]
+    assert "LC-MS Separation" in plan["stats"]["branching_nodes"]
+
+    fig_path = tmp_path / "figure_lr.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, target_orientation="LR")
+    assert verify_res["status"] == "PASS", f"Verify failed: {verify_res}"
+    assert verify_res["actual_orientation"] == "landscape"
+
+
+def test_cycle_inhibition_bidirectional_cjk(tmp_path: Path) -> None:
+    """Graph with feedback cycle, inhibition T-bar, bidirectional arrow, and CJK labels."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1200, height=900)
+
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "G02-T03", "title": "环路反馈与抑制关系图"}, ensure_ascii=False), encoding="utf-8")
+    (in_dir / "task.md").write_text("竖排输出，保留环路反馈与抑制作用。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "nodes": [
+                {"id": "A", "label": "信号输入 A"},
+                {"id": "B", "label": "激酶复合物 B"},
+                {"id": "C", "label": "转录因子 C"},
+                {"id": "D", "label": "抑制蛋白 D"},
+                {"id": "E", "label": "协同蛋白 E"},
+            ],
+            "edges": [
+                {"source": "A", "target": "B", "type": "directed", "label": "激活"},
+                {"source": "B", "target": "C", "type": "directed", "label": "磷酸化"},
+                {"source": "C", "target": "A", "type": "directed", "label": "负反馈回路"},
+                {"source": "D", "target": "B", "type": "inhibition", "label": "抑制"},
+                {"source": "B", "target": "E", "type": "bidirectional", "label": "相互结合"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, prompt = build_layout_plan.build_layout_plan(report)
+    assert plan["stats"]["back_edge_count"] >= 1
+    assert "FLAT T-BAR INHIBITION" in prompt
+    assert "DOUBLE-HEADED ARROW" in prompt
+
+    fig_path = tmp_path / "cycle_fig.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, target_orientation="portrait")
+    assert verify_res["status"] == "PASS", f"Verify failed: {verify_res}"
+
+
+def test_verify_fails_on_wrong_orientation(tmp_path: Path) -> None:
+    """Hard gate: requesting portrait but giving landscape (and vice versa) MUST return FAIL."""
+    verify_g02 = _load_module("verify_g02")
+
+    landscape_png = tmp_path / "wrong_landscape.png"
+    _make_sample_diagram(landscape_png, width=1400, height=800)
+    res_p = verify_g02.verify_figure(landscape_png, target_orientation="portrait")
+    assert res_p["status"] == "FAIL"
+    assert any("orientation_mismatch" in e for e in res_p["errors"])
+
+    portrait_png = tmp_path / "wrong_portrait.png"
+    _make_sample_diagram(portrait_png, width=800, height=1400)
+    res_l = verify_g02.verify_figure(portrait_png, target_orientation="landscape")
+    assert res_l["status"] == "FAIL"
+    assert any("orientation_mismatch" in e for e in res_l["errors"])
+
+
+def test_write_outputs_fails_on_missing_required_file(tmp_path: Path) -> None:
+    """Hard gate: missing required output_contract file (figure.png) must raise FileNotFoundError."""
+    write_outputs = _load_module("write_g02_outputs")
+
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    case_path = tmp_path / "case.json"
+    case_path.write_text(
+        json.dumps({
+            "case_id": "G02-MISSING",
+            "output_root": str(out_dir),
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "changes": {"type": "path", "required": True, "value": "changes.md"},
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(FileNotFoundError, match="figure"):
+        write_outputs.write_outputs(case_json_path=case_path, output_dir=out_dir)
+
+
+def test_zero_cv2_regression(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure every G02 script loads cleanly when cv2 is completely blocked (sys.modules['cv2'] = None)."""
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    for mod_name in (
+        "inspect_g02",
+        "build_layout_plan",
+        "render_layout_fallback",
+        "verify_g02",
+        "write_g02_outputs",
+    ):
+        mod = _load_module(mod_name)
+        assert mod is not None

@@ -1,0 +1,34 @@
+# G02｜关系图的箭头校正与版面重排 — 提交说明
+
+## 好任务
+
+本 Skill 面向科研论文流程图、机制示意图与框架图中的**有向箭头校正与横竖版面重排**任务：
+- **适用对象与场景**：已有科研关系图位图（`/input/original.png`），但存在箭头画反、连错端点、关系类型表达不准确（如激活箭头与抑制 T 型端头混淆、双向关系缺头）等问题，或需要将横版关系图重排为竖版（`LR -> TB`）、竖版重排为横版（`TB -> LR`）以适配论文单栏/双栏排版。
+- **典型输入与期望产出**：输入包含原图 `/input/original.png`、权威节点与有向关系清单 `/input/relations.json`、任务说明 `/input/task.md`、能力范围 `/input/capability_scope.json` 及运行资源声明 `environment/resources.yaml`；产出实际生成的重排关系图 `/app/output/figure.png`、逐项对照的修改说明 `/app/output/changes.md`，以及满足 `output_contract` 的 `/app/output/result.json`。
+- **明确不处理的情况**：本 Skill 不负责从零推导新的生物/物理机制或自行更改输入给定的科学关系；不得通过删除节点、删减标签或省略边来换取版面空间；不承诺输出原生可编辑矢量源文件（如 `.ai`/`.pptx`）。
+- **为什么值得做**：科研改图时，直接用自然语言让生图模型“把箭头改对并改竖排”极易出现方向照抄原图、汇聚箭头粘连、横竖版比例失控或漏掉节点；将图论拓扑分层、防交叉布局规划与严格定量审计固化为可复用 Skill，可显著提升复杂机制图重排的稳定性与可复现性。
+
+## 好作品
+
+本 Skill 采用**入口指引 + 5 个零 `cv2` 确定性脚本 + 规范参考文档**的模块化架构，全部为纯 UTF-8 文本文件：
+- **入口 `SKILL.md`**：定义 Mandatory Step 0（强制先读 `/input/task.md`、`/input/case.json`、`/input/relations.json`、`/input/capability_scope.json` 与 `environment/resources.yaml`）、科学保真与版面铁律，以及 5 步闭环执行流程。
+- **`scripts/inspect_g02.py`**：宽容解析多种 `relations.json` schema（`nodes`/`entities` + `edges`/`relations`/`connections`、`source`/`target`、`from`/`to` 及字符串简写 `A -> B` / `A -| B` / `A <-> B`），提取 `original.png` 尺寸/方向/背景色/主色板，自动识别目标横竖版流向（`TB`/`LR`/`BT`/`RL`），并盘点运行环境中声明的生图与 VLM/OCR 工具。
+- **`scripts/build_layout_plan.py`**：通过 Kahn 拓扑分层（带环路反馈边回退）+ 2 轮重心法（barycenter）降交叉排序，生成零重叠节点坐标蓝图 `layout_plan.json`，并编译高精度生图提示词 `layout_prompt.txt`（逐层列出全部节点、逐条显式描述 `Source ---> Target` 几何朝向与箭头/抑制端头样式，避免生图模型照抄旧错误方向）。
+- **`scripts/render_layout_fallback.py`**：基于纯 `matplotlib (Agg) + numpy`（零 `cv2`）的确定性矢量级关系图渲染器，自动匹配中英文字体、继承原图主色板、支持圆角卡片、汇聚/分支端点扇形展开、抑制平头 T-bar、双向箭头与环路外侧弧线；既可作为无生图工具时的确定性兜底产物，也可作为平台生图模型的结构参考图。
+- **`scripts/verify_g02.py`**：基于纯 `PIL + numpy + scipy`（零 `cv2`）执行硬性定量审计，校验目标方向门控（要求竖版却输出横版直接 `FAIL`）、分辨率下限（≥480px）、非空白占比 `non_bg_ratio`、2px 边缘裁切率 `border_clip_ratio`、视觉连通分量数与原图主色直方图一致性。
+- **`scripts/write_g02_outputs.py`**：生成结构化 `/app/output/changes.md`（版面变更摘要、完整节点对照表、逐条有向边与校正标记、定量审计指标与 VLM/OCR 回读说明），并校验 `output_contract` 规定的所有必填文件存在且非空后写出 `allow_nan=False` 的 `/app/output/result.json`。
+- **`references/LAYOUT_AND_ARROW_RULES.md`**：沉淀箭头方向无歧义表述模板、横竖版转换防交叉规范、汇聚/分支/抑制/双向/环路边视觉约定与 VLM/OCR 回读核查清单。
+
+## 好效果
+
+我们在本地 Python 3.13 环境（`numpy`, `scipy`, `pillow`, `matplotlib`, `pytest`，禁用 `cv2`）中针对 6 类核心场景与边界条件进行了实际自动化测试（`tests/test_g02.py`）和打包合规检查（`tools/pack_check.py`）：
+1. **`G02-R01` 风格端到端验证（横版改竖版 + 反向汇聚箭头校正）**：构造 `1400x800` 横版原图与包含反向汇聚校正边的 TFEE 机制关系图，完整跑通 5 步闭环，输出竖版 `figure.png`（`H > W`）、包含全部节点与校正标记的 `changes.md` 以及契约校验通过的 `result.json`，`verify_g02.py` 返回 `PASS`。
+2. **竖版改横版与多 Schema 解析验证**：使用 `900x1400` 竖版原图及 `entities`/`connections`/`from`/`to`/字符串简写混合 schema，正确输出横版 `LR` 分支图并通过定量审计。
+3. **环路反馈 + 抑制端头 + 双向箭头 + 中文标签验证**：含 `A -> B -> C -> A` 环路、`D -| B` 抑制边、`B <-> E` 双向边与中文标签，Kahn 环路回退与中文渲染正常完成并通过审计。
+4. **方向错误硬拦截验证**：当目标要求竖版但输入横版候选图（或反之）时，`verify_g02.py` 准确返回 `FAIL` 与 `orientation_mismatch`。
+5. **契约缺文件拦截验证**：当 `figure.png` 缺失时，`write_g02_outputs.py` 准确抛出 `FileNotFoundError` 阻止产出无效 `result.json`。
+6. **零 `cv2` 回归与 Harbor 打包校验**：在强制 `sys.modules["cv2"] = None` 下 5 个脚本全部正常加载；`pytest -v` 6/6 全通过；`pack_check.py` 校验 `skill/` 仅含纯 UTF-8 文本文件、零 `__pycache__`/`.pyc`/二进制/符号链接/密钥泄露、`SKILL.md` 少于 220 行且 frontmatter 完整。
+
+**已知限制**：
+- 本次本地验证使用合成位图与 `render_layout_fallback.py` 确定性渲染路径验证闭环，未在本地调用外部付费闭源生图模型或线上 VLM API；实际评测时由平台运行环境根据 `environment/resources.yaml` 调用平台生图与 VLM/OCR 工具。
+- 当关系图节点数极多（如超过 25 个节点且跨层边高度密集）时，静态分层坐标可能仍需依赖平台生图模型或人工微调边标签位置以进一步降低视觉拥挤。
