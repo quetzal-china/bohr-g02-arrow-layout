@@ -21,7 +21,7 @@
 
 ## 好效果
 
-我们在本地 Python 3.13 环境（`numpy`, `scipy`, `pillow`, `pytest`，禁用 `cv2` 与 `matplotlib`）中针对 18 项场景与边界条件进行了实际自动化测试（`tests/test_g02.py`）和打包合规检查（`tools/pack_check.py`）：
+我们在本地 Python 3.13 环境（`numpy`, `scipy`, `pillow`, `pytest`，禁用 `cv2` 与 `matplotlib`）中针对 19 项场景与边界条件进行了实际自动化测试（`tests/test_g02.py`）和打包合规检查（`tools/pack_check.py`）：
 1. **`G02-R01` 风格端到端验证（横版改竖版 + 反向汇聚箭头校正）**：构造 `1400x800` 横版原图与包含反向汇聚校正边的 TFEE 机制关系图，完整跑通 5 步闭环，输出竖版 `figure.png`（`H > W`）、包含全部节点与校正标记的 `changes.md` 以及契约校验通过的 `result.json`，`verify_g02.py` 返回 `PASS`。
 2. **竖版改横版与多 Schema 解析验证**：使用 `900x1400` 竖版原图及 `entities`/`connections`/`from`/`to`/字符串简写混合 schema，正确输出横版 `LR` 分支图并通过定量审计。
 3. **环路反馈 + 抑制端头 + 双向箭头 + 中文标签验证**：含 `A -> B -> C -> A` 环路、`D -| B` 抑制边、`B <-> E` 双向边与中文标签，Kahn 环路回退与中文渲染正常完成并通过审计。
@@ -34,13 +34,15 @@
 10. **左向箭头与中缀标签解析回归验证**：验证 `A ← B`、`C <- D` 正确交换端点，`X --activates--> Y`、`P -inhibits-| Q`、`M <--feedback-- N` 抽取纯净端点与标签/类型且零幽灵节点，不可解析文本写入 `unparsed_relations`。
 11. **跨层边绕行中间节点零穿越回归验证**：验证竖排中心链 `A → B → C` 加跨层边 `A → C` 时，`A → C` 自动外推至画布内无碰撞侧通道，采样点 0 个落入 `B` 的带边距包围盒并通过审计。
 12. **回读反向箭头强拦截回归验证**：当 `--readback-json` 观察到 `E1` 反向（`B → A` 而计划为 `A → B`）时，`write_g02_outputs.py` 标记 `mismatch_readback(REVERSED: ...)`、缺项标 `unverified_missing_readback`，并返回非零退出码阻止写出 `result.json`。
-13. **零 `cv2` 回归与 Harbor 打包校验**：在强制 `sys.modules["cv2"] = None` 下 5 个脚本全部正常加载；`pytest -v` 18/18 全通过；`pack_check.py` 校验 `skill/` 仅含纯 UTF-8 文本文件、零 `__pycache__`/`.pyc`/二进制/符号链接/密钥泄露、`SKILL.md` 少于 220 行且 frontmatter 完整。
+13. **零 `cv2` 回归与 Harbor 打包校验**：在强制 `sys.modules["cv2"] = None` 下 5 个脚本全部正常加载；`pytest -v` 19/19 全通过；`pack_check.py` 校验 `skill/` 仅含纯 UTF-8 文本文件、零 `__pycache__`/`.pyc`/二进制/符号链接/密钥泄露、`SKILL.md` 少于 220 行且 frontmatter 完整。
 
 14. **括号回读**：正确匹配 `Output (active)`，保留对真实反向读回的拦截。
 15. **长标签**：验证原标签超过三行时仍完整保留。
 16. **外围正交绕行**：两侧曲线路径均被阻挡时改走层间空隙及外围通道。
 17. **空框图识别**：对只有未连线空矩形的图返回失败。包含节点标签和连接的替代布局通过像素门控。
 18. **实测文字边界**：Pillow 测量确认 demo 中较长的标题及相邻节点文字都在各自边界内。1200×1536 demo 的边缘墨迹占比由 0.0029 降至 0.0000。
+
+19. **共享边界端口**：跨层绕行与反向反馈共用节点一侧时，按路径进入或离开的方向分开锚点。验证两条路径均保持原方向和中间节点净空，并保留单边居中锚点。
 
 **已知限制**：
 - 本次本地验证使用合成位图与 `render_layout_fallback.py` 确定性渲染路径验证闭环，未在本地调用外部付费闭源生图模型或线上 VLM API；实际评测时由平台运行环境根据 `environment/resources.yaml` 调用平台生图与 VLM/OCR 工具。

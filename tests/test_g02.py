@@ -971,3 +971,34 @@ def test_actual_pillow_text_bounds_fit_title_and_adjacent_cards(tmp_path: Path, 
             assert box["x"] + 12 <= left < right <= box["x"] + box["w"] - 12
             assert box["y"] < top < bottom < box["y"] + box["h"]
         assert main[3] < sub[1]
+
+def test_reciprocal_bypass_and_feedback_use_separate_outside_ports(tmp_path: Path) -> None:
+    from math import dist
+
+    render = _load_module("render_layout_fallback")
+    plan = {
+        "canvas": {"width": 1200, "height": 1536},
+        "target_orientation": "portrait",
+        "nodes": [
+            {"id": node, "label": node, "box": {"x": 380, "y": y, "w": 440, "h": 140,
+                                                "cx": 600, "cy": y + 70}}
+            for node, y in (("A", 240), ("B", 650), ("C", 1060))
+        ],
+        "edges": [
+            {"id": "single", "source": "A", "target": "B"},
+            {"id": "skip", "source": "A", "target": "C", "type": "dashed", "layer_span": 2},
+            {"id": "feedback", "source": "C", "target": "A", "is_back_edge": True},
+        ],
+    }
+    result = render.render_diagram(plan, tmp_path / "shared_ports.png")["routed_samples"]
+    skip, feedback = result["skip"], result["feedback"]
+    single_edge_plan = {**plan, "edges": plan["edges"][:1]}
+    single = render.render_diagram(single_edge_plan, tmp_path / "single_port.png")["routed_samples"]["single"]
+    assert single[0] == [600, 380]
+    assert single[-1] == result["single"][-1] == [600, 650]
+    assert skip[0][0] == skip[-1][0] == feedback[0][0] == feedback[-1][0] == 820
+    assert 240 < skip[0][1] < feedback[-1][1] - 25 < 380
+    assert 1060 < feedback[0][1] < skip[-1][1] - 25 < 1200
+    for path in (skip, feedback):
+        assert max(dist(a, b) for a, b in zip(path, path[1:])) < 30
+        assert not render._hits_any_obstacle(path, [plan["nodes"][1]["box"]], pad=10)

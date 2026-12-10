@@ -290,6 +290,68 @@ def _route_edge_curve(
     return chosen_corr, _sample_polyline(chosen_corr), True
 
 
+def _separate_shared_ports(
+    routes: list[tuple[list[tuple[float, float]], list[tuple[float, float]], bool]],
+    edges: list[dict[str, Any]],
+    node_by_id: dict[str, dict[str, Any]],
+) -> None:
+    """Fan actual routed endpoints, including ports selected by the bypass router."""
+    ports = defaultdict(list)
+    for idx, (controls, samples, _) in enumerate(routes):
+        for key, endpoint, neighbor in (("source", 0, 1), ("target", -1, -2)):
+            node_id = edges[idx][key]
+            box = node_by_id[node_id]["box"]
+            x, y = controls[endpoint]
+            distances = {
+                "left": abs(x - box["x"]), "right": abs(x - box["x"] - box["w"]),
+                "top": abs(y - box["y"]), "bottom": abs(y - box["y"] - box["h"]),
+            }
+            side = min(distances, key=distances.get)
+            axis = int(side in ("left", "right"))
+            along = controls[endpoint][axis]
+            inward_sample = samples[neighbor]
+            origin = samples[endpoint]
+            angle = (inward_sample[axis] - origin[axis]) / max(math.dist(inward_sample, origin), 1e-8)
+            ports[node_id, side].append((along, angle, idx, endpoint, axis))
+
+    adjusted = {}
+    for (node_id, side), entries in ports.items():
+        positions = sorted(item[0] for item in entries)
+        if not any(b - a < 26 for a, b in zip(positions, positions[1:])):
+            continue
+        # Ports at almost the same coordinate follow their tangent order to avoid local crossings.
+        entries.sort(key=lambda item: (round(item[0] / 5), item[1], item[2], item[3]))
+        box = node_by_id[node_id]["box"]
+        for rank, (_, _, idx, endpoint, axis) in enumerate(entries):
+            controls, _, is_polyline = routes[idx]
+            coords = adjusted.setdefault(idx, list(controls))
+            # Convert quadratic curves before shifting the two tangents independently.
+            if not is_polyline and len(coords) == 3:
+                first, middle, last = coords
+                coords[:] = [
+                    first,
+                    tuple(a + (b - a) * 2 / 3 for a, b in zip(first, middle)),
+                    tuple(a + (b - a) * 2 / 3 for a, b in zip(last, middle)),
+                    last,
+                ]
+            port = _anchor_point(box, side, rank, len(entries))
+            shift = port[axis] - coords[endpoint][axis]
+            neighbor = 1 if endpoint == 0 else -2
+            shifted = list(coords[neighbor])
+            shifted[axis] += shift
+            coords[endpoint] = port
+            coords[neighbor] = tuple(shifted)
+
+    for idx, coords in adjusted.items():
+        _, old_samples, is_polyline = routes[idx]
+        samples = _sample_polyline(coords) if is_polyline else _sample_bezier(coords)
+        edge = edges[idx]
+        obstacles = [n["box"] for key, n in node_by_id.items() if key not in (edge["source"], edge["target"])]
+        if _hits_any_obstacle(samples, obstacles, pad=6.0) and not _hits_any_obstacle(old_samples, obstacles, pad=6.0):
+            continue
+        routes[idx] = (coords, samples, is_polyline)
+
+
 def _draw_shaft(draw: ImageDraw.ImageDraw, points: list[tuple[float, float]],
                 color: str, scale: int, dashed: bool) -> None:
     if not dashed:
@@ -386,6 +448,7 @@ def render_diagram(plan: dict[str, Any], output_path: Path, dpi: int = 150,
     rerouted_lane_idx = 0
     routed_samples = {}
     badges = []
+    routes = []
     for idx, edge in enumerate(edges):
         u, v = edge["source"], edge["target"]
         src_box, tgt_box = node_by_id[u]["box"], node_by_id[v]["box"]
@@ -393,7 +456,6 @@ def render_diagram(plan: dict[str, Any], output_path: Path, dpi: int = 150,
         outgoing, incoming = out_buckets[(u, s_side)], in_buckets[(v, t_side)]
         start = _anchor_point(src_box, s_side, outgoing.index(idx), len(outgoing))
         end = _anchor_point(tgt_box, t_side, incoming.index(idx), len(incoming))
-        etype = edge.get("type", "directed")
         if edge.get("is_back_edge"):
             rad = -0.34 if orientation == "portrait" else 0.34
         elif edge.get("layer_span", 1) >= 2:
@@ -409,6 +471,14 @@ def render_diagram(plan: dict[str, Any], output_path: Path, dpi: int = 150,
         )
         if is_polyline or len(controls) == 4:
             rerouted_lane_idx += 1
+        routes.append((controls, samples, is_polyline))
+
+    _separate_shared_ports(routes, edges, node_by_id)
+    for idx, (edge, (_, samples, _)) in enumerate(zip(edges, routes)):
+        u, v = edge["source"], edge["target"]
+        s_side, t_side = side_assignments[idx]
+        outgoing, incoming = out_buckets[(u, s_side)], in_buckets[(v, t_side)]
+        etype = edge.get("type", "directed")
         routed_samples[edge["id"]] = [[round(x, 2), round(y, 2)] for x, y in samples]
         points = [(x * scale, y * scale) for x, y in samples]
         color = "#B91C1C" if etype == "inhibition" else ("#1D4ED8" if edge.get("corrected") else "#334155")
