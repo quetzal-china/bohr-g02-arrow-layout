@@ -2,7 +2,7 @@
 """One-command CLI demo for Bohr G02 (Relationship Diagram Arrow Correction & Layout Reflow).
 
 Demonstrates the complete 5-step closed loop using G02's actual `skill/scripts/` modules
-(Python stdlib + PIL + numpy + scipy + matplotlib, ZERO `cv2`):
+(Python stdlib + PIL + numpy + scipy, ZERO `cv2`):
   1. Synthetic 1400x800 landscape TFEE mechanism diagram + relations.json with reversed
      converging arrows, skip-layer bypass edge, inhibition T-bar, and feedback cycle
   2. Multi-schema shorthand parser demo (leftward arrow swap, infix labels/types, zero ghost
@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import logging
 import sys
 import tempfile
 import time
@@ -33,7 +32,6 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True
-logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 
 from PIL import Image, ImageDraw  # noqa: E402
 
@@ -290,7 +288,7 @@ def run_demo(base_dir: Path, *, ephemeral: bool = True) -> int:
     print(" BOHR G02 LIVE CLI DEMO | Scientific Diagram Arrow Correction & Layout Reflow (Zero cv2)")
     print("=" * 102)
     print(
-        f" Runtime Engine   : Python {sys.version.split()[0]} | PIL + NumPy + SciPy + Matplotlib | cv2 imported: {'cv2' in sys.modules}"
+        f" Runtime Engine   : Python {sys.version.split()[0]} | PIL + NumPy + SciPy | cv2 imported: {'cv2' in sys.modules}"
     )
     print(
         f" Input Diagram    : original.png ({report['image']['width']}x{report['image']['height']}, {report['image']['orientation']}) "

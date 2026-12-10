@@ -12,8 +12,8 @@
   <img src="https://img.shields.io/badge/Bohrium%20G02-92.00%2F100%20(%235%2F18)-10B981?style=for-the-badge" alt="Bohrium G02 Live Score 92.00/100 (#5/18)" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/OpenCV%20(cv2)-Zero%20Dependency-0EA5E9?style=for-the-badge" alt="Zero cv2 Dependency" />
-  <img src="https://img.shields.io/badge/Pytest-13%2F13%20Passed-22C55E?style=for-the-badge" alt="Pytest 13/13 Passed" />
-  <img src="https://img.shields.io/badge/Harbor%20Pack-9%20UTF--8%20Files%20%C2%B7%20117.4%20KB-6366F1?style=for-the-badge" alt="Harbor Pack Verified" />
+  <img src="https://img.shields.io/badge/Pytest-18%2F18%20Passed-22C55E?style=for-the-badge" alt="Pytest 18/18 Passed" />
+  <img src="https://img.shields.io/badge/Harbor%20Pack-9%20UTF--8%20Files%20%C2%B7%20125.5%20KB-6366F1?style=for-the-badge" alt="Harbor Pack Verified" />
 </p>
 
 <p align="center">
@@ -60,7 +60,7 @@ Asking multimodal image-editing models directly to "reverse these converging arr
 
 1. **`inspect_g02.py`** — Tolerantly parses `/input/relations.json` across `nodes`/`entities`, `edges`/`relations`/`connections`, `source`/`target`, `from`/`to`, leftward shorthand arrows, and infix-labeled edges; measures `/input/original.png` dimensions, orientation, background, and accent palette; detects target flow (`TB`/`LR`/`BT`/`RL`); and inventories image-gen / VLM / OCR tools from `environment/resources.yaml`.
 2. **`build_layout_plan.py`** — Runs Kahn topological layering (with deterministic cycle-breaking for feedback loops) and 2-pass barycenter crossing reduction, allocates non-overlapping coordinates on a `≥1200px` orientation-locked canvas (`layout_plan.json`), and compiles conflict-free prompts (`layout_prompt.txt`) for `--reference-mode dual`, `blueprint_only`, or `original_only`.
-3. **`render_layout_fallback.py`** — Publication-grade deterministic renderer (`matplotlib Agg + numpy`, zero `cv2`) that builds `/app/work/layout_blueprint.png` (for dual-reference conditioning) or serves as an exact fallback renderer (`figure.png`), with CJK/Latin font selection, palette inheritance, fanned anchors, inhibition T-bars, bidirectional heads, and collision-free side-lane routing.
+3. **`render_layout_fallback.py`** — Publication-grade deterministic renderer (Pillow + standard library) that builds `/app/work/layout_blueprint.png` (for dual-reference conditioning) or serves as an exact fallback renderer (`figure.png`), with CJK/Latin font selection, palette inheritance, fanned anchors, inhibition T-bars, bidirectional heads, and collision-free side-lane routing.
 4. **`verify_g02.py`** — Zero-`cv2` quantitative auditor (`PIL + numpy + scipy`) enforcing strict target orientation (`H > W` for portrait, `W > H` for landscape), minimum resolution (`≥480px`), non-blank ink density, 2px outer border clipping, connected visual component count, and color-histogram cosine harmony with `original.png`.
 5. **`write_g02_outputs.py`** — Generates structured `changes.md` (layout summary, full node retention table, before → after arrow table, metrics, and VLM/OCR readback status), blocks delivery with a non-zero exit if `--readback-json` detects a reversed arrow or corrupted/missing PNG, and writes contract-validated `result.json` (`allow_nan=False`).
 
@@ -71,7 +71,7 @@ Asking multimodal image-editing models directly to "reverse these converging arr
 ### Prerequisites
 
 ```bash
-pip install pillow numpy scipy matplotlib pytest
+pip install pillow numpy scipy pytest
 ```
 
 ### One-Command CLI Demo
@@ -82,13 +82,13 @@ Run a complete landscape-to-portrait (`1400×800` → `1200×1536`) mechanism re
 PYTHONDONTWRITEBYTECODE=1 python examples/demo.py
 ```
 
-#### Verbatim Verified Terminal Output
+#### Verified Terminal Output Excerpt
 
 ```text
 ======================================================================================================
  BOHR G02 LIVE CLI DEMO | Scientific Diagram Arrow Correction & Layout Reflow (Zero cv2)
 ======================================================================================================
- Runtime Engine   : Python 3.13.17 | PIL + NumPy + SciPy + Matplotlib | cv2 imported: False
+ Runtime Engine   : Python 3.13.17 | PIL + NumPy + SciPy | cv2 imported: False
  Input Diagram    : original.png (1400x800, landscape) -> Target: portrait (TB)
  Graph Topology   : 6 nodes, 7 edges | corrected=2 | converging=['N3', 'N5'] | back_edges=1
  Prompt Contracts : dual_ref=True | blueprint_only_no_contradiction=True | side_lane_rerouted=1 | skip_E5_clears_N4=True
@@ -96,7 +96,7 @@ PYTHONDONTWRITEBYTECODE=1 python examples/demo.py
 +-------------------------+------------------------+-----------------------------------+--------------------------------------+
 | Pipeline Stage / Gate   | Measured Output        | Key Metric / Evidence             | Verdict                              |
 +-------------------------+------------------------+-----------------------------------+--------------------------------------+
-| 1. Reflow & Render (TB) | 1200x1536 (portrait)   | clip=0.0029, hist_cos=1.000       | PASS (Zero Overlap / Clear Skip)     |
+| 1. Reflow & Render (TB) | 1200x1536 (portrait)   | clip=0.0000, hist_cos=1.000       | PASS (Zero Overlap / Clear Skip)     |
 | 2. Shorthand Parser     | 4 edges, 0 ghost nodes | A<-B => B->A, unparsed=1          | PASS (Left Swap + Infix)             |
 | 3. Gate: Wrong Orient   | 1400x800 (landscape)   | target=portrait (H > W)           | FAIL (Blocked: orientation_mismatch) |
 | 4. Gate: Reversed Arrow | Readback E1: N3 -> N1  | Expected E1: N1 -> N3             | FAIL (Blocked: result.json withheld) |
@@ -104,11 +104,10 @@ PYTHONDONTWRITEBYTECODE=1 python examples/demo.py
 +-------------------------+------------------------+-----------------------------------+--------------------------------------+
 
  Contract Deliverables:
-   - figure.png      134,651 bytes  [OK]
-   - changes.md        3,105 bytes  [OK]
+   - figure.png      219,345 bytes  [OK]
+   - changes.md        3,102 bytes  [OK]
    - result.json          89 bytes  [OK]
 
- Total closed-loop runtime: 6359.0 ms | Output: ephemeral temp dir (auto-cleaned; pass --out-dir to persist)
 ======================================================================================================
 ```
 
@@ -123,14 +122,14 @@ PYTHONDONTWRITEBYTECODE=1 python tools/pack_check.py
 
 ## Verified Results
 
-All figures below come directly from the live Bohrium AI Product Challenge leaderboard (Dec 2026) and local automated verification:
+The leaderboard row records the previous scored submission. Tests and the demo cover the current local revision.
 
 | Verification Dimension | Verified Result | Details |
 |---|---|---|
 | **Bohrium AI Product Challenge (G02)** | **`92.00 / 100`** | Live **`#5 / 18`**, achieved with `4/5` submission quota used (`challenge-1233bebf`) |
-| **Automated Test Suite (`pytest -v`)** | **`13 / 13 PASSED`** | Covers `G02-R01` portrait reflow, portrait→landscape multi-schema branching, feedback cycle + inhibition T-bar + CJK, orientation failure gate, missing/corrupted PNG block, dual & `blueprint_only` prompt contracts, 7-node same-row zero overlap, leftward/infix parser, skip-layer side-lane clearance, reversed-arrow readback block, and `cv2=None` |
-| **Harbor Pack Preflight (`pack_check.py`)** | **`ok: true` (0 errors)** | **`9`** pure UTF-8 text files in `skill/`, **`117,395` bytes (`117.4 KB`)** total, `SKILL.md` = `114` lines, zero `__pycache__`/`.pyc`/binaries/symlinks/secrets/`cv2` |
-| **CLI End-to-End Demo (`examples/demo.py`)** | **Exit `0`** | Portrait `1200×1536` (`border_clip_ratio=0.0029`, `color_hist_cosine=1.000`), skip-layer clearance verified, wrong-orientation & reversed-arrow gates blocked |
+| **Automated Test Suite (`pytest -v`)** | **`18 / 18 PASSED`** | Covers `G02-R01` portrait reflow, portrait→landscape multi-schema branching, feedback cycle + inhibition T-bar + CJK, orientation failure gate, missing/corrupted PNG block, dual & `blueprint_only` prompt contracts, 7-node same-row zero overlap, leftward/infix parser, skip-layer side-lane clearance, reversed-arrow readback, preserved parenthesized labels, actual text bounds, empty placeholder rejection, and execution with `cv2` and `matplotlib` disabled |
+| **Harbor Pack Preflight (`pack_check.py`)** | **`ok: true` (0 errors)** | **`9`** pure UTF-8 text files in `skill/`, **`125,455` bytes (`125.5 KB`)** total, `SKILL.md` = `112` lines, zero `__pycache__`/`.pyc`/binaries/symlinks/secrets/`cv2` |
+| **CLI End-to-End Demo (`examples/demo.py`)** | **Exit `0`** | Portrait `1200×1536` (`border_clip_ratio=0.0000`, `color_hist_cosine=1.000`), skip-layer clearance verified, wrong-orientation & reversed-arrow gates blocked |
 
 ### Version History
 
@@ -144,6 +143,7 @@ All figures below come directly from the live Bohrium AI Product Challenge leade
 ### Honest Limitations
 
 - **Offline Deterministic Rendering vs. Platform Image Models**: Local tests and `examples/demo.py` validate the full closed loop using synthetic PNGs and `render_layout_fallback.py`; external multimodal image-generation and VLM/OCR APIs are invoked at evaluation time only when declared in `environment/resources.yaml`.
+- **Fonts**: The fallback uses locally installed fonts. Install a CJK font such as Noto Sans CJK or Microsoft YaHei where Chinese labels are required.
 - **Ultra-Dense Graphs (>25 Nodes)**: For very large, densely cross-connected graphs (>25 nodes with heavy multi-layer edge crossing), static layered coordinates remain overlap-free for node cards, but edge label placement may still benefit from platform image-model refinement or manual touch-ups.
 
 ---
@@ -154,7 +154,7 @@ Strict separation keeps [`skill/`](skill/) 100% pure UTF-8 Harbor-compliant and 
 
 ```text
 bohr-g02-arrow-layout/
-├── skill/                                  # [LOCKED Harbor Submission Bundle — 9 pure UTF-8 text files, 117.4 KB]
+├── skill/                                  # [LOCKED Harbor Submission Bundle — 9 pure UTF-8 text files, 125.5 KB]
 │   ├── SKILL.md                            # 5-step closed-loop entrypoint (114 lines)
 │   ├── SUBMISSION.md                       # Bohrium submission report (好任务 / 好作品 / 好效果)
 │   ├── GITHUB_URL.txt                      # Canonical repository URL
@@ -173,7 +173,7 @@ bohr-g02-arrow-layout/
 │   ├── before-after.svg                    # Before/After arrow correction & portrait reflow comparison
 │   └── architecture.svg                    # 5-step closed-loop architecture diagram
 ├── tests/
-│   └── test_g02.py                         # 13-test end-to-end, routing, readback & zero-cv2 regression suite
+│   └── test_g02.py                         # 18-test end-to-end, routing, readback & zero-cv2 regression suite
 └── tools/
     └── pack_check.py                       # Harbor UTF-8 / zero-cv2 / secret-scan preflight checker
 ```

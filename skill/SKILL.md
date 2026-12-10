@@ -11,7 +11,7 @@ description: >-
 
 This skill guides an AI agent (including text-only terminal harnesses) through a deterministic 5-step closed loop for correcting arrow directions/endpoints and relayouting scientific relationship diagrams (`/input/original.png`) according to `/input/relations.json`.
 
-All helper scripts live under `/skills/weekly-skill/scripts/` (or `./scripts/` relative to this file) and rely strictly on Python stdlib + `PIL + numpy + scipy + matplotlib` (**zero `cv2`**).
+All helper scripts live under `/skills/weekly-skill/scripts/` (or `./scripts/` relative to this file) and rely strictly on Python stdlib + `PIL + numpy + scipy` (**zero `cv2`**).
 
 ## Mandatory Step 0 — Read All Inputs & Environment Resources First
 
@@ -89,12 +89,10 @@ python3 /skills/weekly-skill/scripts/verify_g02.py \
 ```
 
 Check `/app/work/verify_report.json`:
-- `status == "PASS"` — confirms strict target orientation (`H > W` for portrait/TB, `W > H` for landscape/LR), resolution ≥ 480px, non-blank content density, zero 2px edge clipping, distinct visual components, and palette harmony.
-- **Mandatory VLM/OCR Read-Back (whenever `resources.vlm_ocr_tools` is non-empty)**: Inspect `/app/output/figure.png` and verify all 3 items strictly against `/input/relations.json`:
-  1. **Node Completeness**: Total node count and every node name are 100% present and legible.
-  2. **Arrowhead Direction Fidelity**: For EVERY directed edge `source -> target`, the pointed arrowhead (or flat inhibition T-bar) lands strictly on `target` — pay extra attention to corrected/reversed and converging arrows!
-  3. **Layout & Legibility**: Overall orientation (portrait vs landscape) matches target with zero text occlusion or overlapping labels.
-- **Multi-Round Self-Correction (up to 3 rounds)**: If `verify_g02.py` returns `FAIL` OR any VLM/OCR check fails, immediately regenerate with tightened prompt + `/app/work/layout_blueprint.png` and re-verify. If an image model still fails arrow fidelity after 3 rounds, promote `/app/work/layout_blueprint.png` to `/app/output/figure.png` and re-verify so 100% accuracy is delivered.
+- A pixel audit `PASS` covers orientation, resolution, foreground and border checks. It cannot confirm words, arrowheads, or topology.
+- Inspect the actual PNG with available visual tools before accepting it. Check full node and edge labels at viewing size, including any subtitle. For every relation, trace the continuous shaft from source to target and identify its endpoint marker (triangle, T-bar, or both heads). Compare converging and corrected edges individually. Allow any layout that preserves the requested orientation, all relationships, and readable spacing.
+- If a visual tool cannot resolve an endpoint, its type, or a label, record that item as unverified. Use OCR for text when available and visual inspection for arrowheads. Compare the deterministic blueprint and candidate before choosing the clearer result.
+- **Multi-Round Self-Correction (up to 3 rounds)**: If `verify_g02.py` returns `FAIL` OR any VLM/OCR check fails, immediately regenerate with tightened prompt + `/app/work/layout_blueprint.png` and re-verify. If the generated image still fails after retries, use a checked blueprint. Inspect the chosen PNG again after any replacement and record observations from that final file only.
 
 ### Step 5 — Write `changes.md` & Contract-Validated `result.json`
 Once `/app/output/figure.png` passes verification, run `write_g02_outputs.py`:

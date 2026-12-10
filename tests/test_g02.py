@@ -912,3 +912,62 @@ def test_obstructed_side_lanes_use_outer_corridor_zero_crossing(tmp_path: Path) 
         for b in obstacles:
             inside = (b["x"] - pad) <= x <= (b["x"] + b["w"] + pad) and (b["y"] - pad) <= y <= (b["y"] + b["h"] + pad)
             assert not inside, f"E_SKIP crossed obstacle {b} at ({x}, {y})"
+
+def test_empty_rectangle_placeholders_fail_but_alternative_layout_passes(tmp_path: Path) -> None:
+    verify = _load_module("verify_g02")
+    plan_path = tmp_path / "layout.json"
+    plan_path.write_text(json.dumps({
+        "target_orientation": "portrait",
+        "nodes": [{"id": "A", "label": "Source"}, {"id": "B", "label": "Target"}],
+        "edges": [{"source": "A", "target": "B"}],
+    }), encoding="utf-8")
+    path = tmp_path / "candidate.png"
+    img = Image.new("RGB", (800, 1100), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((208, 200, 415, 320), outline="black", width=4)
+    draw.rectangle((392, 711, 599, 831), fill="#172643")
+    img.save(path)
+    report = verify.verify_figure(path, layout_plan_path=plan_path)
+    assert report["status"] == "FAIL"
+    assert any("empty_rectangular_placeholders" in problem for problem in report["errors"])
+
+    draw.text((264, 246), "Source", fill="black")
+    draw.text((453, 751), "Target", fill="white")
+    draw.line([(312, 321), (312, 490), (497, 490), (497, 706)], fill="black", width=4)
+    draw.polygon([(497, 709), (486, 690), (508, 690)], fill="black")
+    img.save(path)
+    assert verify.verify_figure(path, layout_plan_path=plan_path)["status"] == "PASS"
+
+
+def test_actual_pillow_text_bounds_fit_title_and_adjacent_cards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    render = _load_module("render_layout_fallback")
+    plan = {
+        "canvas": {"width": 1200, "height": 1536},
+        "title": "TFEE Mechanism Arrow Correction & Landscape-to-Portrait Reflow",
+        "nodes": [
+            {"id": "N1", "label": "Thermal Fluctuation", "subtitle": "Upstream Driver",
+             "box": {"x": 114, "y": 241, "w": 300, "h": 140, "cx": 264, "cy": 311}},
+            {"id": "N2", "label": "Electronic Coupling", "subtitle": "Co-Activator",
+             "box": {"x": 450, "y": 241, "w": 300, "h": 140, "cx": 600, "cy": 311}},
+        ],
+    }
+    original_draw_text = render._draw_centered_text
+    actual_bounds = []
+
+    def inspect_bounds(draw, center, fitted, fill):
+        _, _, (left, top, right, bottom), _ = fitted
+        rx, ry = (right - left) / 2, (bottom - top) / 2
+        actual_bounds.append(tuple(value / 2 for value in
+                                   (center[0] - rx, center[1] - ry, center[0] + rx, center[1] + ry)))
+        original_draw_text(draw, center, fitted, fill)
+
+    monkeypatch.setattr(render, "_draw_centered_text", inspect_bounds)
+    assert render.render_diagram(plan, tmp_path / "figure.png")["status"] == "OK"
+    header, *labels = actual_bounds
+    assert 60 <= header[0] < header[2] <= 1140
+    for node, main, sub in zip(plan["nodes"], labels[::2], labels[1::2]):
+        box = node["box"]
+        for left, top, right, bottom in (main, sub):
+            assert box["x"] + 12 <= left < right <= box["x"] + box["w"] - 12
+            assert box["y"] < top < bottom < box["y"] + box["h"]
+        assert main[3] < sub[1]

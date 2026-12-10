@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic publication-grade scientific relationship diagram renderer for G02.
 
-Uses pure matplotlib (Agg) + numpy (zero cv2). Can serve either as:
+Uses Pillow and the Python standard library. Can serve either as:
 1. A deterministic fallback renderer when no image-generation model is available, OR
 2. A high-precision structural guide image passed alongside original.png to a platform image-gen model.
 """
@@ -10,20 +10,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 import textwrap
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.font_manager as fm
-import matplotlib.pyplot as plt
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
-from matplotlib.path import Path as MplPath
-import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
@@ -33,66 +29,78 @@ def _has_cjk(text: str) -> bool:
     return bool(CJK_RE.search(text))
 
 
-def _select_font_family(needs_cjk: bool) -> str:
-    available = {f.name for f in fm.fontManager.ttflist}
-    if needs_cjk:
-        for cand in (
-            "Noto Sans CJK SC",
-            "Source Han Sans SC",
-            "WenQuanYi Micro Hei",
-            "WenQuanYi Zen Hei",
-            "Microsoft YaHei",
-            "SimHei",
-            "PingFang SC",
-            "Droid Sans Fallback",
-            "STSong",
-            "SimSun",
-        ):
-            if cand in available:
-                return cand
-    for cand in ("DejaVu Sans", "Arial", "Liberation Sans", "Helvetica"):
-        if cand in available:
-            return cand
-    return "DejaVu Sans"
+def _select_fonts(needs_cjk: bool) -> tuple[str | None, str | None]:
+    """Find system fonts by filename, keeping the Pillow default as a Latin fallback."""
+    font_roots = [
+        Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts",
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path("/System/Library/Fonts"),
+    ]
+    installed = {
+        item.name.lower(): str(item)
+        for root in font_roots if root.is_dir()
+        for item in root.rglob("*")
+        if item.suffix.lower() in (".ttf", ".ttc", ".otf")
+    }
+    pairs = [
+        ("notosanscjk-regular.ttc", "notosanscjk-bold.ttc"),
+        ("sourcehansanssc-regular.otf", "sourcehansanssc-bold.otf"),
+        ("msyh.ttc", "msyhbd.ttc"),
+        ("pingfang.ttc", "pingfang.ttc"),
+        ("wqy-microhei.ttc", "wqy-microhei.ttc"),
+        ("simhei.ttf", "simhei.ttf"),
+        ("simsun.ttc", "simsun.ttc"),
+    ] if needs_cjk else []
+    for regular, bold in pairs + [
+        ("dejavusans.ttf", "dejavusans-bold.ttf"),
+        ("arial.ttf", "arialbd.ttf"),
+        ("liberationsans-regular.ttf", "liberationsans-bold.ttf"),
+    ]:
+        if regular in installed:
+            return installed[regular], installed.get(bold, installed[regular])
+    return None, None
 
 
-def _wrap_label(text: str, max_chars: int, max_lines: int | None = None) -> str:
-    if not text:
-        return ""
-    # CJK characters are roughly 1.8x wider than Latin characters
-    eff_limit = max(6, int(max_chars * (0.62 if _has_cjk(text) else 1.0)))
-    if len(text) <= eff_limit:
-        return text
-    if " " in text and not _has_cjk(text):
-        lines = textwrap.wrap(text, width=eff_limit, break_long_words=True, break_on_hyphens=False)
-    else:
-        lines = [text[i : i + eff_limit] for i in range(0, len(text), eff_limit)]
-    if max_lines is not None:
-        lines = lines[:max_lines]
+@lru_cache(maxsize=128)
+def _font(path: str | None, pixels: int) -> ImageFont.ImageFont:
+    return ImageFont.truetype(path, pixels) if path else ImageFont.load_default(size=pixels)
+
+
+def _wrap_label(text: str, columns: int) -> str:
+    if _has_cjk(text):
+        columns = max(1, int(columns * 0.62))
+    lines = []
+    for line in text.split("\n"):
+        lines.extend(textwrap.wrap(line, width=columns, break_on_hyphens=False) or [""])
     return "\n".join(lines)
 
 
-def _fit_label_in_box(
-    text: str,
-    bw: float,
-    bh: float,
-    base_fontsize: float,
-    min_fontsize: float = 6.8,
-) -> tuple[str, float]:
-    """Wrap text with zero truncation, dynamically scaling font size down so long labels fit inside the box."""
-    if not text:
-        return "", base_fontsize
-    fs = base_fontsize
-    usable_w = max(40.0, bw - 20.0)
-    usable_h = max(24.0, bh * 0.86)
-    while True:
-        max_chars = max(8, int(usable_w / max(4.5, fs * 0.62)))
-        wrapped = _wrap_label(text, max_chars, max_lines=None)
-        n_lines = wrapped.count("\n") + 1
-        est_height = n_lines * fs * 1.65
-        if est_height <= usable_h or fs <= min_fontsize:
-            return wrapped, round(fs, 2)
-        fs = max(min_fontsize, fs * 0.88)
+def _fit_text(draw: ImageDraw.ImageDraw, text: str, font_path: str | None, size: int,
+              width: float, height: float) -> tuple[str, ImageFont.ImageFont, tuple[int, int, int, int], int]:
+    """Fit actual glyph bounds in a reserved region, preserving all words."""
+    while size >= 1:
+        font = _font(font_path, size)
+        spacing = max(1, size // 5)
+        wraps = [None, *range(min(len(text) - 1, 80), 2, -1)]
+        for columns in wraps:
+            wrapped = text if columns is None else _wrap_label(text, columns)
+            bounds = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing)
+            if bounds[3] - bounds[1] > height:
+                break
+            if bounds[2] - bounds[0] <= width:
+                return wrapped, font, bounds, spacing
+        size -= max(1, size // 8)
+    raise ValueError("Cannot fit complete text in its allocated diagram region")
+
+
+def _draw_centered_text(
+    draw: ImageDraw.ImageDraw, center: tuple[float, float],
+    fitted: tuple[str, ImageFont.ImageFont, tuple[int, int, int, int], int], fill: str,
+) -> None:
+    text, font, (left, top, right, bottom), spacing = fitted
+    draw.multiline_text((center[0] - (left + right) / 2, center[1] - (top + bottom) / 2),
+                        text, font=font, fill=fill, align="center", spacing=spacing)
 
 
 def _anchor_point(
@@ -282,295 +290,173 @@ def _route_edge_curve(
     return chosen_corr, _sample_polyline(chosen_corr), True
 
 
-def _draw_inhibition_tbar(
-    ax: Any,
-    prev_pt: tuple[float, float],
-    end: tuple[float, float],
-    color: str,
-    bar_half_len: float = 14.0,
-    lw: float = 3.6,
-) -> None:
-    """Draw a perpendicular flat T-bar at the target endpoint for inhibition edges."""
-    tx = end[0] - prev_pt[0]
-    ty = end[1] - prev_pt[1]
-    norm = math.hypot(tx, ty) or 1.0
-    ux, uy = tx / norm, ty / norm
-    px, py = -uy, ux
-    ax.plot(
-        [end[0] - px * bar_half_len, end[0] + px * bar_half_len],
-        [end[1] - py * bar_half_len, end[1] + py * bar_half_len],
-        color=color,
-        linewidth=lw,
-        solid_capstyle="round",
-        zorder=6,
-    )
+def _draw_shaft(draw: ImageDraw.ImageDraw, points: list[tuple[float, float]],
+                color: str, scale: int, dashed: bool) -> None:
+    if not dashed:
+        draw.line(points, fill=color, width=6 * scale, joint="curve")
+        return
+
+    dash_length, gap_length = 22 * scale, 12 * scale
+    period = dash_length + gap_length
+    travelled = 0.0
+    for a, b in zip(points, points[1:]):
+        length = math.dist(a, b)
+        cursor = 0.0
+        while cursor < length:
+            phase = (travelled + cursor) % period
+            visible = phase < dash_length
+            limit = dash_length if visible else period
+            step = min(length - cursor, max(1e-7, limit - phase))
+            if visible:
+                segment = [
+                    (a[0] + (b[0] - a[0]) * t / length, a[1] + (b[1] - a[1]) * t / length)
+                    for t in (cursor, cursor + step)
+                ]
+                draw.line(segment, fill=color, width=6 * scale)
+            cursor += step
+        travelled += length
 
 
-def render_diagram(
-    plan: dict[str, Any],
-    output_path: Path,
-    dpi: int = 150,
-    show_title: bool = True,
-) -> dict[str, Any]:
+def _draw_endpoint(draw: ImageDraw.ImageDraw, tip: tuple[float, float], before: tuple[float, float],
+                   kind: str, color: str, scale: int) -> None:
+    length = math.dist(tip, before)
+    if length == 0:
+        return
+    ux, uy = (tip[0] - before[0]) / length, (tip[1] - before[1]) / length
+    nx, ny = -uy * 13 * scale, ux * 13 * scale
+    if kind == "inhibition":
+        draw.line([(tip[0] - nx, tip[1] - ny), (tip[0] + nx, tip[1] + ny)],
+                  fill=color, width=6 * scale)
+    else:
+        bx, by = tip[0] - ux * 25 * scale, tip[1] - uy * 25 * scale
+        draw.polygon([tip, (bx - nx, by - ny), (bx + nx, by + ny)], fill=color)
+
+
+def render_diagram(plan: dict[str, Any], output_path: Path, dpi: int = 150,
+                   show_title: bool = True) -> dict[str, Any]:
     canvas = plan["canvas"]
-    w = float(canvas["width"])
-    h = float(canvas["height"])
-    bg_hex = canvas.get("background_hex", "#FFFFFF")
+    w, h = int(canvas["width"]), int(canvas["height"])
+    scale = 2 if w * h <= 5_000_000 else 1
+    img = Image.new("RGB", (w * scale, h * scale), canvas.get("background_hex", "#FFFFFF"))
+    draw = ImageDraw.Draw(img)
     orientation = plan.get("target_orientation", "portrait")
-    nodes: list[dict[str, Any]] = plan.get("nodes", [])
-    edges: list[dict[str, Any]] = plan.get("edges", [])
+    nodes = plan.get("nodes", [])
+    edges = plan.get("edges", [])
     title = str(plan.get("title") or "").strip()
+    all_text = " ".join([title] + [str(n.get(k) or "") for n in nodes for k in ("label", "subtitle")]
+                        + [str(e.get("label") or "") for e in edges])
+    regular, bold = _select_fonts(_has_cjk(all_text))
 
-    all_text = " ".join(
-        [title]
-        + [n.get("label", "") + " " + n.get("subtitle", "") for n in nodes]
-        + [e.get("label", "") for e in edges]
-    )
-    font_family = _select_font_family(_has_cjk(all_text))
-    plt.rcParams["font.sans-serif"] = [font_family, "DejaVu Sans"]
-    plt.rcParams["axes.unicode_minus"] = False
-
-    fig_w_in = w / float(dpi)
-    fig_h_in = h / float(dpi)
-    fig = plt.figure(figsize=(fig_w_in, fig_h_in), dpi=dpi, facecolor=bg_hex)
-    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0], facecolor=bg_hex)
-    ax.set_xlim(0.0, w)
-    ax.set_ylim(h, 0.0)
-    ax.axis("off")
-
-    # Optional title header inside safe top margin
     if show_title and title:
-        ax.text(
-            w * 0.5,
-            h * 0.045,
-            title,
-            ha="center",
-            va="center",
-            fontsize=max(13, min(18, int(w / 72))),
-            fontweight="bold",
-            color="#1E293B",
-            zorder=10,
-        )
+        top_node_y = min((n["box"]["y"] for n in nodes), default=h * 0.15)
+        height = max(12, min(h * 0.08, top_node_y - 18))
+        fitted = _fit_text(draw, title, bold, min(38, max(27, w // 34)) * scale,
+                           w * 0.88 * scale, height * scale)
+        _draw_centered_text(draw, (w * 0.5 * scale, (height / 2 + 8) * scale), fitted, "#1E293B")
 
     node_by_id = {n["id"]: n for n in nodes}
     rendered_labels: dict[str, str] = {}
-
-    # Draw node cards with subtle shadow
     for n in nodes:
         box = n["box"]
-        bx, by, bw, bh = box["x"], box["y"], box["w"], box["h"]
-        border_hex = n.get("border_hex", "#2B5C8F")
-        fill_hex = n.get("fill_hex", "#EDF3F8")
+        x, y, bw, bh = (box[k] for k in ("x", "y", "w", "h"))
+        rect = tuple(value * scale for value in (x, y, x + bw, y + bh))
+        draw.rounded_rectangle(rect, radius=14 * scale, fill=n.get("fill_hex", "#EDF3F8"),
+                               outline=n.get("border_hex", "#2B5C8F"), width=4 * scale)
+        subtitle = str(n.get("subtitle") or "").strip()
+        main = _fit_text(draw, n["label"], bold, 30 * scale,
+                         (bw - 28) * scale, bh * (0.46 if subtitle else 0.78) * scale)
+        _draw_centered_text(draw, (box["cx"] * scale, (y + bh * (0.31 if subtitle else 0.5)) * scale),
+                            main, "#0F172A")
+        rendered_labels[n["id"]] = main[0]
+        if subtitle:
+            sub = _fit_text(draw, subtitle, regular, 22 * scale, (bw - 28) * scale, bh * 0.34 * scale)
+            _draw_centered_text(draw, (box["cx"] * scale, (y + bh * 0.75) * scale), sub, "#475569")
 
-        shadow = FancyBboxPatch(
-            (bx + 4.0, by + 5.0),
-            bw,
-            bh,
-            boxstyle="round,pad=0.0,rounding_size=14",
-            facecolor="#0F172A",
-            edgecolor="none",
-            alpha=0.07,
-            zorder=2,
-        )
-        ax.add_patch(shadow)
-
-        card = FancyBboxPatch(
-            (bx, by),
-            bw,
-            bh,
-            boxstyle="round,pad=0.0,rounding_size=14",
-            facecolor=fill_hex,
-            edgecolor=border_hex,
-            linewidth=2.4,
-            zorder=3,
-        )
-        ax.add_patch(card)
-
-        has_sub = bool(str(n.get("subtitle") or "").strip())
-        if has_sub:
-            main_txt, main_fs = _fit_label_in_box(
-                n["label"], bw, bh * 0.62, base_fontsize=max(11.5, min(14.5, bw / 18.0))
-            )
-            sub_txt, sub_fs = _fit_label_in_box(
-                str(n.get("subtitle") or ""), bw, bh * 0.34, base_fontsize=max(9.2, min(11.2, bw / 23.0))
-            )
-            rendered_labels[n["id"]] = main_txt
-            ax.text(
-                box["cx"],
-                box["cy"] - bh * 0.16,
-                main_txt,
-                ha="center",
-                va="center",
-                fontsize=main_fs,
-                fontweight="bold",
-                color="#0F172A",
-                linespacing=1.18,
-                zorder=4,
-            )
-            ax.text(
-                box["cx"],
-                box["cy"] + bh * 0.24,
-                sub_txt,
-                ha="center",
-                va="center",
-                fontsize=sub_fs,
-                color="#475569",
-                linespacing=1.15,
-                zorder=4,
-            )
-        else:
-            main_txt, main_fs = _fit_label_in_box(
-                n["label"], bw, bh, base_fontsize=max(11.5, min(15.0, bw / 17.5))
-            )
-            rendered_labels[n["id"]] = main_txt
-            ax.text(
-                box["cx"],
-                box["cy"],
-                main_txt,
-                ha="center",
-                va="center",
-                fontsize=main_fs,
-                fontweight="bold",
-                color="#0F172A",
-                linespacing=1.20,
-                zorder=4,
-            )
-
-    # Pre-group edges by (node_id, side) so anchors fan cleanly without colliding
-    side_assignments: list[tuple[str, str]] = []
+    side_assignments = []
     out_buckets: dict[tuple[str, str], list[int]] = defaultdict(list)
     in_buckets: dict[tuple[str, str], list[int]] = defaultdict(list)
-
-    for idx, e in enumerate(edges):
-        s_side, t_side = _choose_sides(
-            node_by_id[e["source"]]["box"],
-            node_by_id[e["target"]]["box"],
-            orientation,
-            bool(e.get("is_back_edge", False)),
-        )
+    for idx, edge in enumerate(edges):
+        u, v = edge["source"], edge["target"]
+        s_side, t_side = _choose_sides(node_by_id[u]["box"], node_by_id[v]["box"],
+                                       orientation, bool(edge.get("is_back_edge")))
         side_assignments.append((s_side, t_side))
-        out_buckets[(e["source"], s_side)].append(idx)
-        in_buckets[(e["target"], t_side)].append(idx)
+        out_buckets[(u, s_side)].append(idx)
+        in_buckets[(v, t_side)].append(idx)
 
-    # Draw directed edges with collision-free side-lane routing
     rerouted_lane_idx = 0
-    routed_samples: dict[str, list[tuple[float, float]]] = {}
-    for idx, e in enumerate(edges):
-        u, v = e["source"], e["target"]
-        src_box = node_by_id[u]["box"]
-        tgt_box = node_by_id[v]["box"]
+    routed_samples = {}
+    badges = []
+    for idx, edge in enumerate(edges):
+        u, v = edge["source"], edge["target"]
+        src_box, tgt_box = node_by_id[u]["box"], node_by_id[v]["box"]
         s_side, t_side = side_assignments[idx]
-
-        out_list = out_buckets[(u, s_side)]
-        in_list = in_buckets[(v, t_side)]
-        start = _anchor_point(src_box, s_side, out_list.index(idx), len(out_list))
-        end = _anchor_point(tgt_box, t_side, in_list.index(idx), len(in_list))
-
-        is_back = bool(e.get("is_back_edge", False))
-        layer_span = int(e.get("layer_span", 1))
-        etype = e.get("type", "directed")
-
-        if is_back:
+        outgoing, incoming = out_buckets[(u, s_side)], in_buckets[(v, t_side)]
+        start = _anchor_point(src_box, s_side, outgoing.index(idx), len(outgoing))
+        end = _anchor_point(tgt_box, t_side, incoming.index(idx), len(incoming))
+        etype = edge.get("type", "directed")
+        if edge.get("is_back_edge"):
             rad = -0.34 if orientation == "portrait" else 0.34
-        elif layer_span >= 2:
-            rad = 0.22 if (idx % 2 == 0) else -0.22
+        elif edge.get("layer_span", 1) >= 2:
+            rad = 0.22 if idx % 2 == 0 else -0.22
         elif abs(start[0] - end[0]) > 40 and abs(start[1] - end[1]) > 40:
             rad = 0.08 if start[0] < end[0] else -0.08
         else:
             rad = 0.0
 
         obstacles = [n["box"] for n in nodes if n["id"] not in (u, v)]
-        ctrl_pts, sampled_pts, is_polyline = _route_edge_curve(
-            start=start,
-            end=end,
-            rad=rad,
-            src_box=src_box,
-            tgt_box=tgt_box,
-            obstacles=obstacles,
-            orientation=orientation,
-            canvas_w=w,
-            canvas_h=h,
-            lane_idx=rerouted_lane_idx,
+        controls, samples, is_polyline = _route_edge_curve(
+            start, end, rad, src_box, tgt_box, obstacles, orientation, w, h, rerouted_lane_idx
         )
-        if is_polyline or len(ctrl_pts) == 4:
+        if is_polyline or len(controls) == 4:
             rerouted_lane_idx += 1
-        routed_samples[e["id"]] = sampled_pts
+        routed_samples[edge["id"]] = [[round(x, 2), round(y, 2)] for x, y in samples]
+        points = [(x * scale, y * scale) for x, y in samples]
+        color = "#B91C1C" if etype == "inhibition" else ("#1D4ED8" if edge.get("corrected") else "#334155")
+        _draw_shaft(draw, points, color, scale, etype == "dashed")
+        _draw_endpoint(draw, points[-1], points[-2], etype, color, scale)
+        if etype == "bidirectional":
+            _draw_endpoint(draw, points[0], points[1], etype, color, scale)
 
-        edge_color = "#B91C1C" if etype == "inhibition" else ("#1D4ED8" if e.get("corrected") else "#334155")
-        linestyle = "--" if etype == "dashed" else "-"
+        label = str(edge.get("label") or "").strip()
+        if label:
+            rank = incoming.index(idx) if len(incoming) > 1 else outgoing.index(idx)
+            fraction = 0.42 + 0.16 * (rank % 2) if max(len(incoming), len(outgoing)) > 1 else 0.5
+            badges.append((points, fraction, label, color))
 
-        if etype == "inhibition":
-            arrowstyle = "-"
-        elif etype == "bidirectional":
-            arrowstyle = "<|-|>,head_length=12.0,head_width=7.0"
+    occupied = [tuple(n["box"][axis] * scale for axis in ("x", "y")) +
+                tuple((n["box"][pos] + n["box"][dim]) * scale for pos, dim in (("x", "w"), ("y", "h")))
+                for n in nodes]
+    for points, fraction, text, color in badges:
+        fitted = _fit_text(draw, text, regular, 20 * scale, min(220, w * 0.16) * scale, 64 * scale)
+        _, _, (left, top, right, bottom), _ = fitted
+        rx, ry = (right - left) / 2 + 7 * scale, (bottom - top) / 2 + 6 * scale
+        margin = 8 * scale
+        candidates = []
+        for portion in (fraction, 0.36, 0.64, 0.28, 0.72):
+            x, y = points[round(portion * (len(points) - 1))]
+            x = min(w * scale - margin - rx, max(margin + rx, x))
+            y = min(h * scale - margin - ry, max(margin + ry, y))
+            patch = (x - rx, y - ry, x + rx, y + ry)
+            candidates.append((x, y, patch))
+            if not any(patch[0] < b[2] and b[0] < patch[2] and patch[1] < b[3] and b[1] < patch[3]
+                       for b in occupied):
+                break
         else:
-            arrowstyle = "-|>,head_length=12.5,head_width=7.5"
+            x, y, patch = candidates[0]
+        draw.rounded_rectangle(patch, radius=6 * scale, fill="#FFFFFF", outline=color, width=2 * scale)
+        _draw_centered_text(draw, (x, y), fitted, "#0F172A")
+        occupied.append(patch)
 
-        if is_polyline:
-            codes = [MplPath.MOVETO] + [MplPath.LINETO] * (len(ctrl_pts) - 1)
-        elif len(ctrl_pts) == 4:
-            codes = [MplPath.MOVETO, MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4]
-        else:
-            codes = [MplPath.MOVETO, MplPath.CURVE3, MplPath.CURVE3]
-        mpl_path = MplPath(ctrl_pts, codes)
-        patch = FancyArrowPatch(
-            path=mpl_path,
-            arrowstyle=arrowstyle,
-            color=edge_color,
-            linewidth=3.0,
-            linestyle=linestyle,
-            shrinkA=2.0,
-            shrinkB=4.5 if etype != "inhibition" else 5.5,
-            zorder=5,
-        )
-        ax.add_patch(patch)
-
-        if etype == "inhibition":
-            _draw_inhibition_tbar(ax, sampled_pts[-2], sampled_pts[-1], edge_color)
-
-        # Edge label white pill badge positioned along actual routed curve
-        elabel = str(e.get("label") or "").strip()
-        if elabel:
-            frac = 0.5
-            if len(in_list) > 1 or len(out_list) > 1:
-                rank_in = in_list.index(idx) if len(in_list) > 1 else out_list.index(idx)
-                frac = 0.42 + 0.16 * (rank_in % 2)
-            sample_i = min(len(sampled_pts) - 1, max(0, int(round(frac * (len(sampled_pts) - 1)))))
-            mx, my = sampled_pts[sample_i]
-            ax.text(
-                mx,
-                my,
-                _wrap_label(elabel, 18),
-                ha="center",
-                va="center",
-                fontsize=9.6,
-                fontweight="medium",
-                color="#0F172A",
-                bbox=dict(
-                    boxstyle="round,pad=0.32",
-                    facecolor="#FFFFFF",
-                    edgecolor=edge_color,
-                    linewidth=1.1,
-                    alpha=0.97,
-                ),
-                zorder=8,
-            )
-
+    if scale > 1:
+        img = img.resize((w, h), Image.Resampling.LANCZOS)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(output_path), dpi=dpi, facecolor=bg_hex)
-    plt.close(fig)
-
+    img.save(output_path, dpi=(dpi, dpi))
+    font = _font(regular, 20)
     return {
-        "status": "OK",
-        "output_path": str(output_path),
-        "width": int(round(w)),
-        "height": int(round(h)),
-        "font_family": font_family,
-        "node_count": len(nodes),
-        "edge_count": len(edges),
-        "rerouted_side_lane_edges": rerouted_lane_idx,
-        "rendered_labels": rendered_labels,
-        "routed_samples": {eid: [[round(x, 2), round(y, 2)] for x, y in pts] for eid, pts in routed_samples.items()},
+        "status": "OK", "output_path": str(output_path), "width": w, "height": h,
+        "font_family": font.getname()[0], "node_count": len(nodes), "edge_count": len(edges),
+        "rerouted_side_lane_edges": rerouted_lane_idx, "rendered_labels": rendered_labels,
+        "routed_samples": routed_samples,
     }
 
 

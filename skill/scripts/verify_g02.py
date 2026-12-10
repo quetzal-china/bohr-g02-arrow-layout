@@ -49,6 +49,25 @@ def _color_hist_cosine(a: np.ndarray, b: np.ndarray, bins: int = 8) -> float:
     return float(np.dot(ha, hb))
 
 
+def _only_empty_rectangles(mask: np.ndarray, expected_nodes: int) -> bool:
+    """Recognize disconnected rectangular placeholders without using plan coordinates."""
+    labels, count = ndimage.label(mask)
+    if count != expected_nodes:
+        return False
+    for ys, xs in ndimage.find_objects(labels):
+        shape = mask[ys, xs]
+        height, width = shape.shape
+        if min(width, height) < 20:
+            return False
+        if not all(side.all() for side in (shape[0], shape[-1], shape[:, 0], shape[:, -1])):
+            return False
+        inset = max(3, min(width, height) // 10)
+        core = shape[inset:-inset, inset:-inset]
+        if not (shape.all() or not core.any()):
+            return False
+    return True
+
+
 def verify_figure(
     candidate_path: Path,
     original_path: Path | None = None,
@@ -131,6 +150,12 @@ def verify_figure(
     _, num_components = ndimage.label(small_mask)
     if int(num_components) < 2:
         warnings.append(f"low_visual_component_count: {int(num_components)}")
+
+    # A deliberately narrow negative check. Only the exact placeholder pattern
+    # is rejected here. Arbitrary valid artwork may use a different layout,
+    # shapes and colors, so semantic checks still require visual readback.
+    if plan.get("edges") and plan.get("nodes") and _only_empty_rectangles(non_bg_mask, len(plan["nodes"])):
+        errors.append("empty_rectangular_placeholders: no visible text or connectors")
 
     # 6. Palette consistency against original.png (when provided)
     color_hist_cos: float | None = None
