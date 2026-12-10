@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 1200 500" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <title>From directed relations to audited figure</title>
+  <desc>Five scripts inspect the inputs, plan a layout, render a deterministic blueprint, audit the candidate, and write the contract outputs.</desc>
+  <defs>
+    <marker id="next" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#0F766E"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1198" height="498" rx="16" fill="#FAFBFC" stroke="#E2E8F0"/>
+  <rect x="48" y="42" width="6" height="62" rx="3" fill="#0F766E"/>
+  <text x="68" y="54" font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="13" fill="#0F766E">G02 / ARCHITECTURE</text>
+  <text x="66" y="94" font-size="34" font-weight="700" fill="#0F172A">From directed relations to audited figure</text>
+  <rect x="48" y="116" width="1104" height="46" rx="8" fill="#F1F5F9"/>
+  <text x="64" y="145" font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="13" fill="#334155">INPUTS · task.md · case.json · relations.json · original.png · capability_scope.json · environment/resources.yaml</text>
+  <g fill="none" stroke="#0F766E" stroke-width="2" stroke-linecap="round" marker-end="url(#next)">
+    <path d="M257 257H271"/><path d="M481 257H495"/><path d="M705 257H719"/><path d="M929 257H943"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#E2E8F0">
+    <rect x="48" y="186" width="208" height="152" rx="10"/>
+    <rect x="272" y="186" width="208" height="152" rx="10"/>
+    <rect x="496" y="186" width="208" height="152" rx="10"/>
+    <rect x="720" y="186" width="208" height="152" rx="10"/>
+    <rect x="944" y="186" width="208" height="152" rx="10"/>
+    <rect x="48" y="361" width="1104" height="102" rx="10"/>
+  </g>
+  <g fill="#F1F5F9">
+    <rect x="62" y="200" width="30" height="26" rx="7"/>
+    <rect x="286" y="200" width="30" height="26" rx="7"/>
+    <rect x="510" y="200" width="30" height="26" rx="7"/>
+    <rect x="734" y="200" width="30" height="26" rx="7"/>
+    <rect x="958" y="200" width="30" height="26" rx="7"/>
+  </g>
+  <g font-size="13" fill="#0F766E" text-anchor="middle" font-weight="600">
+    <text x="77" y="218">01</text><text x="301" y="218">02</text><text x="525" y="218">03</text>
+    <text x="749" y="218">04</text><text x="973" y="218">05</text>
+  </g>
+  <g font-size="18" font-weight="700" fill="#0F172A">
+    <text x="62" y="252">Inspect</text>
+    <text x="286" y="252">Plan</text>
+    <text x="510" y="252">Render blueprint</text>
+    <text x="734" y="252">Audit candidate</text>
+    <text x="958" y="252">Write deliverables</text>
+  </g>
+  <g font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="12" fill="#0F766E">
+    <text x="62" y="276">inspect_g02.py</text>
+    <text x="286" y="276">build_layout_plan.py</text>
+    <text x="510" y="276">render_layout_fallback.py</text>
+    <text x="734" y="276">verify_g02.py</text>
+    <text x="958" y="276">write_g02_outputs.py</text>
+    <text x="65" y="386">OUTPUT CONTRACT</text>
+  </g>
+  <g font-size="13" fill="#475569">
+    <text x="62" y="302">Read directed relations,</text><text x="62" y="320">image style and resources.</text>
+    <text x="286" y="302">Layer and order nodes.</text><text x="286" y="320">Set the requested flow.</text>
+    <text x="510" y="302">Draw exact arrows.</text><text x="510" y="320">Use as reference or fallback.</text>
+    <text x="734" y="302">Check orientation, clipping</text><text x="734" y="320">and palette against inputs.</text>
+    <text x="958" y="302">Check required files and</text><text x="958" y="320">compare supplied read-back.</text>
+  </g>
+  <text x="65" y="412" font-size="16" font-weight="600" fill="#0F172A">figure.png · changes.md · result.json</text>
+  <text x="65" y="438" font-size="14" fill="#475569">The case contract governs required fields. The report records arrow corrections and audit results.</text>
+  <text x="48" y="483" font-size="12" fill="#475569">4 / 5 submission quota used · 9 UTF-8 files · 117.4 KB</text>
+</svg>
