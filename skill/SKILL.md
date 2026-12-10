@@ -55,10 +55,11 @@ Run `build_layout_plan.py` to execute Kahn topological layering (with cycle-brea
 ```bash
 python3 /skills/weekly-skill/scripts/build_layout_plan.py \
   --inspect-report /app/work/inspect_report.json \
+  --reference-mode dual \
   --out /app/work/layout_plan.json \
   --prompt-out /app/work/layout_prompt.txt
 ```
-*(Pass `--flow-direction TB|LR|BT|RL` only if overriding auto-detection.)*
+*(Pass `--flow-direction TB|LR|BT|RL` only if overriding auto-detection. **CRITICAL**: If the platform image tool only accepts a SINGLE reference image, pass `--reference-mode blueprint_only` so `layout_prompt.txt` tells the model to preserve every arrow in `/app/work/layout_blueprint.png` verbatim instead of contradicting it!)*
 
 Consult `references/LAYOUT_AND_ARROW_RULES.md` for unambiguous arrow phrasing, converging/branching spacing, and cycle routing conventions.
 
@@ -73,7 +74,7 @@ Consult `references/LAYOUT_AND_ARROW_RULES.md` for unambiguous arrow phrasing, c
 2. **Primary path (platform image-generation / editing model with Dual-Reference Conditioning)**: If `resources.image_gen_tools` is non-empty:
    - Pass **BOTH** `/input/original.png` (visual style, color palette & aesthetic reference ONLY) **AND** `/app/work/layout_blueprint.png` (strict spatial layout, orientation & 100% authoritative arrow-direction blueprint) together with `/app/work/layout_prompt.txt` to the declared image-generation model.
    - Match the target portrait/landscape aspect ratio from `layout_plan.json` and save the result to `/app/output/figure.png`.
-   - *(If the platform image tool only accepts one reference image, pass `/app/work/layout_blueprint.png` so arrow geometry is locked while describing the visual palette via `/app/work/layout_prompt.txt`.)*
+   - *(If the platform image tool only accepts ONE reference image, re-run Step 2 with `--reference-mode blueprint_only` and pass `/app/work/layout_blueprint.png` + the updated `/app/work/layout_prompt.txt` so the prompt strictly locks the blueprint's arrows without contradiction.)*
 3. **Deterministic fallback path**: If `environment/resources.yaml` provides no image-generation tool, OR if the image model still inverts arrows or drops nodes after retries, copy `/app/work/layout_blueprint.png` directly to `/app/output/figure.png` to guarantee 100% arrow and layout accuracy.
 
 ### Step 4 — Quantitative Audit & Mandatory Multi-Round VLM/OCR Read-Back
@@ -105,7 +106,7 @@ python3 /skills/weekly-skill/scripts/write_g02_outputs.py \
   --verify-report /app/work/verify_report.json \
   --render-method image_gen_model
 ```
-*(Use `--render-method deterministic_fallback` if produced via `render_layout_fallback.py`, and pass `--vlm-notes "..."` if VLM/OCR read-back was performed.)*
+*(Use `--render-method deterministic_fallback` if produced via `render_layout_fallback.py`; pass `--readback-json /app/work/readback.json` and/or `--vlm-notes "..."` to record actual VLM/OCR observed node/arrow evidence in `changes.md`.)*
 
 Confirm the script exits `0` and prints `"status": "OK"`, verifying:
 - `/app/output/figure.png` exists and is non-empty.

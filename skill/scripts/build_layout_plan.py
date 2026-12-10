@@ -217,6 +217,7 @@ def _edge_direction_phrase(
 def build_layout_plan(
     inspect_report: dict[str, Any],
     flow_direction_override: str | None = None,
+    reference_mode: str = "dual",
 ) -> tuple[dict[str, Any], str]:
     relations = inspect_report.get("relations", {})
     nodes: list[dict[str, Any]] = list(relations.get("nodes", []))
@@ -238,15 +239,23 @@ def build_layout_plan(
     num_layers = max(1, len(layers))
     max_per_layer = max((len(b) for b in layers), default=1)
 
-    # Choose high-res canvas size (>=1200px min dim) guaranteeing strict target orientation
+    # Dynamically size canvas from actual per-layer node counts + min_gap so ZERO box overlap is mathematically guaranteed
+    min_gap_x = 40.0
+    min_gap_y = 36.0
+    min_box_w = 210.0
+    min_box_h = 92.0
     if target_orientation == "portrait":
-        canvas_w = max(1200, min(1680, 340 * max_per_layer + 280))
-        min_h = int(math.ceil(canvas_w * 1.35))
-        canvas_h = max(min_h, 270 * num_layers + 320)
+        req_usable_w = max_per_layer * min_box_w + max(0, max_per_layer - 1) * min_gap_x
+        canvas_w = max(1200, int(math.ceil(req_usable_w / 0.84)))
+        req_usable_h = num_layers * min_box_h + max(0, num_layers - 1) * 90.0
+        min_h = int(math.ceil(canvas_w * 1.28))
+        canvas_h = max(min_h, int(math.ceil(req_usable_h / 0.82)), 270 * num_layers + 320)
     else:
-        canvas_h = max(1200, min(1500, 260 * max_per_layer + 280))
-        min_w = int(math.ceil(canvas_h * 1.38))
-        canvas_w = max(min_w, 340 * num_layers + 320)
+        req_usable_h = max_per_layer * min_box_h + max(0, max_per_layer - 1) * min_gap_y
+        canvas_h = max(1200, int(math.ceil(req_usable_h / 0.82)))
+        req_usable_w = num_layers * min_box_w + max(0, num_layers - 1) * 110.0
+        min_w = int(math.ceil(canvas_h * 1.28))
+        canvas_w = max(min_w, int(math.ceil(req_usable_w / 0.84)), 340 * num_layers + 320)
 
     # Inherit palette from original image
     bg_hex = image_info.get("estimated_bg_hex") or "#FFFFFF"
@@ -271,11 +280,11 @@ def build_layout_plan(
 
     if target_orientation == "portrait":
         layer_step = usable_h / max(1, num_layers)
-        box_h = min(175.0, max(92.0, layer_step * 0.44))
+        box_h = min(175.0, max(min_box_h, layer_step * 0.44), max(60.0, layer_step - min_gap_y))
         for lv, bucket in enumerate(layers):
             k = len(bucket)
             col_step = usable_w / max(1, k)
-            box_w = min(430.0, max(210.0, col_step * 0.72))
+            box_w = min(430.0, max(120.0, col_step - min_gap_x))
             cy = margin_top + (lv + 0.5) * layer_step
             accent = accent_hexes[lv % len(accent_hexes)]
             for slot, nid in enumerate(bucket):
@@ -306,11 +315,11 @@ def build_layout_plan(
                 })
     else:
         layer_step = usable_w / max(1, num_layers)
-        box_w = min(360.0, max(195.0, layer_step * 0.56))
+        box_w = min(360.0, max(min_box_w, layer_step * 0.56), max(120.0, layer_step - min_gap_x))
         for lv, bucket in enumerate(layers):
             k = len(bucket)
             row_step = usable_h / max(1, k)
-            box_h = min(170.0, max(90.0, row_step * 0.56))
+            box_h = min(170.0, max(72.0, row_step - min_gap_y))
             cx = margin_x + (lv + 0.5) * layer_step
             accent = accent_hexes[lv % len(accent_hexes)]
             for slot, nid in enumerate(bucket):
@@ -376,9 +385,14 @@ def build_layout_plan(
             "branches_from_hub": u in branching_nodes,
         })
 
+    ref_mode = reference_mode.strip().lower()
+    if ref_mode not in ("dual", "blueprint_only", "original_only"):
+        ref_mode = "dual"
+
     plan = {
         "case_id": inspect_report.get("case_id"),
         "title": inspect_report.get("title") or relations.get("metadata", {}).get("title") or "",
+        "reference_mode": ref_mode,
         "original_orientation": image_info.get("orientation", "unknown"),
         "original_size": [image_info.get("width", 0), image_info.get("height", 0)],
         "target_orientation": target_orientation,
@@ -418,15 +432,33 @@ def _compile_layout_prompt(plan: dict[str, Any]) -> str:
         if plan["target_orientation"] == "portrait"
         else f"STRICT HORIZONTAL / LANDSCAPE ({plan['canvas']['width']}x{plan['canvas']['height']}, width > height, flow {plan['flow_direction']})"
     )
+    ref_mode = plan.get("reference_mode", "dual")
 
-    lines: list[str] = [
-        "Redraw and relayout this scientific relationship diagram using TWO reference images with strict role separation:",
-        "- Reference Image 1 (/input/original.png): VISUAL STYLE REFERENCE ONLY (inherit color palette, typography feel, scientific tone, and card aesthetics). DO NOT copy its old layout orientation or old wrong arrows.",
-        "- Reference Image 2 (/app/work/layout_blueprint.png): STRICT TOPOLOGY, ORIENTATION & ARROW-DIRECTION BLUEPRINT. Follow its exact node layer positions, canvas orientation, and EVERY arrowhead direction & endpoint 100% verbatim.",
+    if ref_mode == "blueprint_only":
+        header_lines = [
+            "Polish and render this scientific relationship diagram using the SINGLE attached blueprint image (/app/work/layout_blueprint.png):",
+            "- Attached Reference Image (/app/work/layout_blueprint.png): THIS IMAGE IS THE STRICT, AUTHORITATIVE TOPOLOGY, ORIENTATION & ARROW-DIRECTION BLUEPRINT.",
+            "- MANDATORY: Keep EVERY node box position, EVERY node label, and EVERY arrowhead direction & endpoint from the attached blueprint 100% verbatim. NEVER invert, redirect, or ignore any arrow in the attached image.",
+            "- Enhance visual polish (crisp publication typography, subtle gradients/shadows, clean scientific styling) using the color palette specified below.",
+        ]
+    elif ref_mode == "original_only":
+        header_lines = [
+            "Redraw and relayout this scientific relationship diagram using the SINGLE attached original figure (/input/original.png):",
+            "- Attached Reference Image (/input/original.png): VISUAL STYLE & COLOR PALETTE REFERENCE ONLY. DO NOT copy its old layout orientation or old wrong arrows.",
+            "- Build the new layout strictly according to the Target Canvas, Layer Inventory, and Directed Edge Checklist below.",
+        ]
+    else:
+        header_lines = [
+            "Redraw and relayout this scientific relationship diagram using TWO reference images with strict role separation:",
+            "- Reference Image 1 (/input/original.png): VISUAL STYLE REFERENCE ONLY (inherit color palette, typography feel, scientific tone, and card aesthetics). DO NOT copy its old layout orientation or old wrong arrows.",
+            "- Reference Image 2 (/app/work/layout_blueprint.png): STRICT TOPOLOGY, ORIENTATION & ARROW-DIRECTION BLUEPRINT. Follow its exact node layer positions, canvas orientation, and EVERY arrowhead direction & endpoint 100% verbatim.",
+        ]
+
+    lines: list[str] = header_lines + [
         "",
         "=== 1. TARGET CANVAS & ORIENTATION (MANDATORY) ===",
         f"- Output orientation: {orient_label}",
-        f"- Visual style inheritance: Preserve the scientific illustration aesthetic, background ({plan['palette']['background_hex']}), and color family ({', '.join(plan['palette']['accent_hexes'][:4])}) from /input/original.png.",
+        f"- Visual style inheritance: Preserve the scientific illustration aesthetic, background ({plan['palette']['background_hex']}), and color family ({', '.join(plan['palette']['accent_hexes'][:4])}).",
         "- Margins: Leave at least 7% clean margin on all four sides; zero cropped text or clipped boxes.",
         "",
         "=== 2. COMPLETE NODE INVENTORY BY LAYER (DO NOT DROP OR MERGE ANY NODE) ===",
@@ -484,12 +516,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build topological layout plan and prompt for G02.")
     parser.add_argument("--inspect-report", default="/app/work/inspect_report.json", help="Path to inspect_report.json")
     parser.add_argument("--flow-direction", default=None, choices=["TB", "LR", "BT", "RL"], help="Optional flow direction override")
+    parser.add_argument(
+        "--reference-mode",
+        default="dual",
+        choices=["dual", "blueprint_only", "original_only"],
+        help="Reference image attachment mode for prompt generation (default: dual)",
+    )
     parser.add_argument("--out", default="/app/work/layout_plan.json", help="Output path for layout_plan.json")
     parser.add_argument("--prompt-out", default="/app/work/layout_prompt.txt", help="Output path for layout_prompt.txt")
     args = parser.parse_args()
 
     inspect_report = _load_json(Path(args.inspect_report))
-    plan, prompt = build_layout_plan(inspect_report, flow_direction_override=args.flow_direction)
+    plan, prompt = build_layout_plan(
+        inspect_report,
+        flow_direction_override=args.flow_direction,
+        reference_mode=args.reference_mode,
+    )
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

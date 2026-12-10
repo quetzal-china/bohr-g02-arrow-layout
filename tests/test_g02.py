@@ -415,3 +415,133 @@ def test_changes_md_completeness_and_contract_validation(tmp_path: Path) -> None
     assert "VLM confirmed 2/2 nodes" in md
     result_json = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
     assert result_json == {"case_id": "G02-CHANGES", "figure": "figure.png", "changes": "changes.md"}
+
+
+def test_seven_node_same_row_portrait_zero_overlap(tmp_path: Path) -> None:
+    """Regression: 7 nodes in the same row in portrait mode MUST have zero bounding-box overlap and H > W."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    nodes = [{"id": f"U{i}", "label": f"Factor {i}"} for i in range(1, 8)] + [{"id": "HUB", "label": "Convergent Hub"}]
+    edges = [{"id": f"E{i}", "source": f"U{i}", "target": "HUB", "label": f"f{i}"} for i in range(1, 8)]
+
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "G02-7WIDE", "title": "7节点同行零重叠竖排"}, ensure_ascii=False), encoding="utf-8")
+    (in_dir / "task.md").write_text("竖版排布，7个并行上游节点汇聚至核心节点。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(json.dumps({"target_layout": "portrait", "nodes": nodes, "edges": edges}, ensure_ascii=False), encoding="utf-8")
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    assert plan["target_orientation"] == "portrait"
+    assert plan["canvas"]["height"] > plan["canvas"]["width"]
+
+    layer0 = sorted([n["box"] for n in plan["nodes"] if n["layer"] == 0], key=lambda b: b["x"])
+    assert len(layer0) == 7
+    for a, b in zip(layer0, layer0[1:]):
+        gap = b["x"] - (a["x"] + a["w"])
+        assert gap >= 30.0, f"Overlap or insufficient gap between adjacent boxes: gap={gap}, a={a}, b={b}"
+
+    fig_path = tmp_path / "seven_wide_portrait.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, target_orientation="portrait")
+    assert verify_res["status"] == "PASS", f"Verify failed: {verify_res}"
+
+
+def test_blueprint_only_prompt_no_contradiction_and_readback_json(tmp_path: Path) -> None:
+    """Regression: blueprint_only prompt must not contradict itself; readback_json evidence recorded truthfully."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+    write_outputs = _load_module("write_g02_outputs")
+
+    in_dir = tmp_path / "input"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    in_dir.mkdir()
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    case_path = in_dir / "case.json"
+    case_path.write_text(
+        json.dumps({
+            "case_id": "G02-SINGLE-REF",
+            "title": "单图蓝图模式与回读证据测试",
+            "output_root": str(out_dir),
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "changes": {"type": "path", "required": True, "value": "changes.md"},
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (in_dir / "task.md").write_text("竖版排布。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [{"id": "A", "label": "Input A"}, {"id": "B", "label": "Output B"}],
+            "edges": [{"id": "E1", "source": "A", "target": "B", "corrected": True, "previous_direction": "B -> A"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, prompt = build_layout_plan.build_layout_plan(report, reference_mode="blueprint_only")
+    assert plan["reference_mode"] == "blueprint_only"
+    assert "NEVER invert, redirect, or ignore any arrow in the attached image" in prompt
+    assert "DO NOT copy its old layout orientation or old wrong arrows" not in prompt
+    assert "Reference Image 1" not in prompt
+
+    plan_path = work_dir / "layout_plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    fig_path = out_dir / "figure.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, layout_plan_path=plan_path)
+    verify_path = work_dir / "verify_report.json"
+    verify_path.write_text(json.dumps(verify_res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # 1) Without readback_json -> must truthfully state no visual readback attached
+    write_outputs.write_outputs(
+        case_json_path=case_path,
+        output_dir=out_dir,
+        layout_plan_path=plan_path,
+        verify_report_path=verify_path,
+    )
+    md_no_rb = (out_dir / "changes.md").read_text(encoding="utf-8")
+    assert "planned_from_relations (no visual readback attached)" in md_no_rb
+
+    # 2) With readback_json -> must record actual VLM/OCR observed evidence
+    rb_path = work_dir / "readback.json"
+    rb_path.write_text(
+        json.dumps({
+            "summary": "VLM audited 2/2 nodes and 1/1 arrow.",
+            "nodes": [
+                {"id": "A", "observed_label": "Input A", "verified": True},
+                {"id": "B", "observed_label": "Output B", "verified": True},
+            ],
+            "edges": [
+                {"id": "E1", "observed_direction": "Input A -> Output B (downward)", "verified": True},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    write_outputs.write_outputs(
+        case_json_path=case_path,
+        output_dir=out_dir,
+        layout_plan_path=plan_path,
+        verify_report_path=verify_path,
+        readback_json_path=rb_path,
+    )
+    md_with_rb = (out_dir / "changes.md").read_text(encoding="utf-8")
+    assert "verified_readback (`Input A`)" in md_with_rb
+    assert "verified_readback(Input A -> Output B (downward))" in md_with_rb
+    assert "VLM audited 2/2 nodes and 1/1 arrow." in md_with_rb

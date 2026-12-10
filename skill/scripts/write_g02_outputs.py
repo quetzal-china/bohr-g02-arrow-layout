@@ -31,12 +31,44 @@ def _resolve_contract_entry(key: str, spec: Any) -> tuple[str, bool, bool]:
     return str(spec), False, True
 
 
+def _index_readback(readback_data: Any) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], str]:
+    """Index optional VLM/OCR readback JSON into (node_map, edge_map, summary_text)."""
+    node_map: dict[str, dict[str, Any]] = {}
+    edge_map: dict[str, dict[str, Any]] = {}
+    summary = ""
+    if not isinstance(readback_data, dict):
+        return node_map, edge_map, summary
+
+    summary = str(readback_data.get("summary") or readback_data.get("notes") or "").strip()
+
+    raw_nodes = readback_data.get("nodes")
+    if isinstance(raw_nodes, list):
+        for item in raw_nodes:
+            if isinstance(item, dict) and item.get("id"):
+                node_map[str(item["id"])] = item
+    elif isinstance(raw_nodes, dict):
+        for k, v in raw_nodes.items():
+            node_map[str(k)] = v if isinstance(v, dict) else {"observed_label": str(v), "verified": True}
+
+    raw_edges = readback_data.get("edges")
+    if isinstance(raw_edges, list):
+        for item in raw_edges:
+            if isinstance(item, dict) and item.get("id"):
+                edge_map[str(item["id"])] = item
+    elif isinstance(raw_edges, dict):
+        for k, v in raw_edges.items():
+            edge_map[str(k)] = v if isinstance(v, dict) else {"observed_direction": str(v), "verified": True}
+
+    return node_map, edge_map, summary
+
+
 def _build_changes_md(
     case_json: dict[str, Any],
     plan: dict[str, Any],
     verify_report: dict[str, Any],
     render_method: str,
     vlm_notes: str | None,
+    readback_data: Any = None,
 ) -> str:
     case_id = case_json.get("case_id", "UNKNOWN")
     title = case_json.get("title") or plan.get("title") or "Relationship Diagram Relayout"
@@ -44,6 +76,8 @@ def _build_changes_md(
     canvas = plan.get("canvas", {})
     stats = plan.get("stats", {})
     metrics = verify_report.get("metrics", {})
+    rb_nodes, rb_edges, rb_summary = _index_readback(readback_data)
+    has_readback = bool(rb_nodes or rb_edges or rb_summary)
 
     lines: list[str] = [
         f"# 修改说明 — {case_id}: {title}",
@@ -57,18 +91,26 @@ def _build_changes_md(
         f"- **定量核验状态**: `{verify_report.get('status', 'NOT_RUN')}`",
         "",
         "## 2. 节点完整性对照清单",
-        "| 节点 ID | 节点标签 | 所在层级 | 保留状态 |",
+        "| 节点 ID | 节点标签 | 所在层级 | 视觉回读核验状态 |",
         "|---|---|---|---|",
     ]
 
     for n in plan.get("nodes", []):
         sub = f" ({n['subtitle']})" if n.get("subtitle") else ""
-        lines.append(f"| `{n['id']}` | {n['label']}{sub} | Layer {int(n.get('layer', 0)) + 1} | 完整保留 |")
+        nid = str(n["id"])
+        rb = rb_nodes.get(nid)
+        if rb is not None:
+            obs = str(rb.get("observed_label") or rb.get("text") or n["label"]).strip()
+            ok = rb.get("verified", True)
+            status_cell = f"verified_readback (`{obs}`)" if ok else f"mismatch_readback (`{obs}`)"
+        else:
+            status_cell = "planned_from_relations (no visual readback attached)"
+        lines.append(f"| `{nid}` | {n['label']}{sub} | Layer {int(n.get('layer', 0)) + 1} | {status_cell} |")
 
     lines.extend([
         "",
         "## 3. 有向关系与箭头方向校正对照表",
-        "| 边 ID | 原方向 / 问题 | 修正后方向 (Source → Target) | 关系类型 | 边标签 | 几何朝向 | 备注 |",
+        "| 边 ID | 原方向 / 问题 | 修正后方向 (Source → Target) | 关系类型 | 边标签 | 几何朝向 | 回读核验与备注 |",
         "|---|---|---|---|---|---|---|",
     ])
 
@@ -84,13 +126,21 @@ def _build_changes_md(
             tags.append("环路反馈边")
         if e.get("note") and e.get("note") != e.get("previous_direction"):
             tags.append(str(e["note"]))
-        note_str = "；".join(tags) if tags else "按输入关系保留"
+        eid = str(e["id"])
+        rb_e = rb_edges.get(eid)
+        if rb_e is not None:
+            obs_dir = str(rb_e.get("observed_direction") or rb_e.get("direction") or "").strip()
+            ok_e = rb_e.get("verified", True)
+            tags.append(f"verified_readback({obs_dir or 'ok'})" if ok_e else f"mismatch_readback({obs_dir or 'check'})")
+        else:
+            tags.append("planned_from_relations (no visual readback attached)")
+        note_str = "；".join(tags)
         prev_col = str(e.get("previous_direction") or "").strip()
         if not prev_col:
             prev_col = "原图方向/端点异常（需校正）" if e.get("corrected") else "原图关系保持"
         fixed_col = f"{e.get('source_label', e['source'])} → {e.get('target_label', e['target'])}"
         lines.append(
-            f"| `{e['id']}` | {prev_col} | {fixed_col} "
+            f"| `{eid}` | {prev_col} | {fixed_col} "
             f"| `{e.get('type', 'directed')}` | {e.get('label') or '-'} | {e.get('direction_phrase', '-')} | {note_str} |"
         )
 
@@ -105,10 +155,13 @@ def _build_changes_md(
 
     if verify_report.get("warnings"):
         lines.append(f"- **审计提示**: {'; '.join(str(w) for w in verify_report['warnings'])}")
-    if vlm_notes:
-        lines.append(f"- **VLM/OCR 回读核验**: {vlm_notes}")
+    combined_vlm = "；".join(x for x in (rb_summary, (vlm_notes or "").strip()) if x)
+    if combined_vlm:
+        lines.append(f"- **VLM/OCR 回读核验**: {combined_vlm}")
+    elif has_readback:
+        lines.append(f"- **VLM/OCR 回读核验**: 已附加结构化回读证据（核验节点 {len(rb_nodes)} 项、有向边 {len(rb_edges)} 项）。")
     else:
-        lines.append("- **VLM/OCR 回读核验**: 运行环境未提供或未触发 VLM/OCR 回读工具，以上结果基于拓扑蓝图与定量像素审计核验。")
+        lines.append("- **VLM/OCR 回读核验**: 未附加视觉回读结果（`no visual readback attached`），以上表格为基于 `relations.json` 拓扑蓝图与定量像素审计的规划对照。")
 
     return "\n".join(lines) + "\n"
 
@@ -120,6 +173,7 @@ def write_outputs(
     verify_report_path: Path | None = None,
     render_method: str = "image_gen_model",
     vlm_notes: str | None = None,
+    readback_json_path: Path | None = None,
 ) -> dict[str, Any]:
     case_json = _load_json(case_json_path)
     if not isinstance(case_json, dict):
@@ -134,6 +188,7 @@ def write_outputs(
 
     plan = _load_json(layout_plan_path) or {}
     verify_report = _load_json(verify_report_path) or {}
+    readback_data = _load_json(readback_json_path)
     contract = case_json.get("output_contract", {})
     if not isinstance(contract, dict):
         contract = {}
@@ -143,7 +198,7 @@ def write_outputs(
     if "changes" in contract:
         changes_filename, _, _ = _resolve_contract_entry("changes", contract["changes"])
 
-    changes_md = _build_changes_md(case_json, plan, verify_report, render_method, vlm_notes)
+    changes_md = _build_changes_md(case_json, plan, verify_report, render_method, vlm_notes, readback_data=readback_data)
     changes_path = out_root / changes_filename
     changes_path.parent.mkdir(parents=True, exist_ok=True)
     changes_path.write_text(changes_md, encoding="utf-8")
@@ -199,6 +254,7 @@ def main() -> int:
     parser.add_argument("--verify-report", default="/app/work/verify_report.json", help="Path to verify_report.json")
     parser.add_argument("--render-method", default="image_gen_model", help="Method used to produce figure.png")
     parser.add_argument("--vlm-notes", default=None, help="Optional VLM/OCR read-back verification notes")
+    parser.add_argument("--readback-json", default=None, help="Optional structured VLM/OCR read-back evidence JSON")
     args = parser.parse_args()
 
     try:
@@ -209,6 +265,7 @@ def main() -> int:
             verify_report_path=Path(args.verify_report) if args.verify_report else None,
             render_method=args.render_method,
             vlm_notes=args.vlm_notes,
+            readback_json_path=Path(args.readback_json) if args.readback_json else None,
         )
     except Exception as exc:
         print(json.dumps({"status": "ERROR", "error": str(exc)}, ensure_ascii=False, indent=2), file=sys.stderr)
