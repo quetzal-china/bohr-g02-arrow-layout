@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Bohrium%20G02-92.00%2F100%20(%235%2F18)-10B981?style=for-the-badge" alt="Bohrium G02 Live Score 92.00/100 (#5/18)" />
+  <img src="https://img.shields.io/badge/Bohrium%20G02%20Best-92.00%2F100-10B981?style=for-the-badge" alt="Bohrium G02 best score 92.00/100" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/OpenCV%20(cv2)-Zero%20Dependency-0EA5E9?style=for-the-badge" alt="Zero cv2 Dependency" />
   <img src="https://img.shields.io/badge/Pytest-19%2F19%20Passed-22C55E?style=for-the-badge" alt="Pytest 19/19 Passed" />
@@ -122,11 +122,13 @@ PYTHONDONTWRITEBYTECODE=1 python tools/pack_check.py
 
 ## Verified Results
 
-The leaderboard row records the previous scored submission. Tests and the demo cover the current local revision.
+Official scores and leaderboard position are recorded separately below. The local checks cover the submitted revision.
 
 | Verification Dimension | Verified Result | Details |
 |---|---|---|
-| **Bohrium AI Product Challenge (G02)** | **`92.00 / 100`** | Live **`#5 / 18`**, achieved with `4/5` submission quota used (`challenge-1233bebf`) |
+| **Official best score** | **`92.00 / 100`** | [Attempt 153000](https://play.bohrium.com/api/attempts/153000) |
+| **Latest official score** | **`90.00 / 100`** | [Attempt 153638](https://play.bohrium.com/api/attempts/153638), fifth submission (`5/5` used) |
+| **G02 leaderboard** | **`#6 / 19`** | [Public leaderboard snapshot, 2026-12-10 15:35 UTC+8](https://play.bohrium.com/api/leaderboard?challenge_id=challenge-1233bebf) |
 | **Automated Test Suite (`pytest -v`)** | **`19 / 19 PASSED`** | Covers `G02-R01` portrait reflow, portrait→landscape multi-schema branching, feedback cycle + inhibition T-bar + CJK, orientation failure gate, missing/corrupted PNG block, dual & `blueprint_only` prompt contracts, 7-node same-row zero overlap, leftward/infix parser, skip-layer side-lane clearance, reversed-arrow readback, preserved parenthesized labels, actual text bounds, shared-port separation, empty placeholder rejection, and execution with `cv2` and `matplotlib` disabled |
 | **Harbor Pack Preflight (`pack_check.py`)** | **`ok: true` (0 errors)** | **`9`** pure UTF-8 text files in `skill/`, **`129,224` bytes (`129.2 KB`)** total, `SKILL.md` = `112` lines, zero `__pycache__`/`.pyc`/binaries/symlinks/secrets/`cv2` |
 | **CLI End-to-End Demo (`examples/demo.py`)** | **Exit `0`** | Portrait `1200×1536` (`border_clip_ratio=0.0000`, `color_hist_cosine=1.000`), skip-layer clearance verified, wrong-orientation & reversed-arrow gates blocked |

@@ -60,7 +60,7 @@
   <rect x="616" y="426" width="216" height="32" rx="16" fill="#0F766E"/>
   <rect x="844" y="426" width="92" height="32" rx="16" fill="#E9F8F5" stroke="#B7DDD6"/>
   <g font-size="14" text-anchor="middle" font-weight="600">
-    <text x="724" y="447" fill="#FFFFFF">92.00 pts · #5 / 18</text>
+    <text x="724" y="447" fill="#FFFFFF">Best score 92.00</text>
     <text x="890" y="447" fill="#0F766E">0 cv2</text>
   </g>
 </svg>
