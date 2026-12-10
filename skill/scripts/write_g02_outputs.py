@@ -63,9 +63,14 @@ def _index_readback(readback_data: Any) -> tuple[dict[str, dict[str, Any]], dict
     return node_map, edge_map, summary
 
 
-def _parse_observed_direction(text: str) -> tuple[str | None, str | None, str | None]:
+def _parse_observed_direction(
+    text: str,
+    strip_trailing_paren: bool = False,
+) -> tuple[str | None, str | None, str | None]:
     """Parse observed direction string like 'A -> B', 'B <- A', 'A -| B' into (src, tgt, type)."""
-    s = re.sub(r"\([^)]*\)\s*$", "", text.strip()).strip()
+    s = text.strip()
+    if strip_trailing_paren:
+        s = re.sub(r"\s*\([^)]*\)\s*$", "", s).strip()
     m = re.match(r"^(.+?)\s*(<->|↔|⇄|\|-|⊢|<--|<-|←|<=|-\||⊣|-->|->|→|=>)\s*(.+)$", s)
     if not m:
         return None, None, None
@@ -114,13 +119,38 @@ def _evaluate_edge_readback(
     obs_dir_str = str(rb_e.get("observed_direction") or rb_e.get("direction") or "").strip()
 
     if (obs_src is None or obs_tgt is None) and obs_dir_str:
-        p_src, p_tgt, p_type = _parse_observed_direction(obs_dir_str)
-        if obs_src is None:
-            obs_src = p_src
-        if obs_tgt is None:
-            obs_tgt = p_tgt
-        if obs_type is None and p_type is not None:
-            obs_type = p_type
+        # First try exact unstripped parse so planned nodes like "Output (active)" match verbatim
+        p_src, p_tgt, p_type = _parse_observed_direction(obs_dir_str, strip_trailing_paren=False)
+        cand_src = obs_src if obs_src is not None else p_src
+        cand_tgt = obs_tgt if obs_tgt is not None else p_tgt
+        cand_type = obs_type if obs_type is not None else p_type
+
+        exact_matched = (
+            cand_src is not None
+            and cand_tgt is not None
+            and (
+                (_matches_node(str(cand_src), src_id, src_lbl) and _matches_node(str(cand_tgt), tgt_id, tgt_lbl))
+                or (_matches_node(str(cand_src), tgt_id, tgt_lbl) and _matches_node(str(cand_tgt), src_id, src_lbl))
+            )
+        )
+        # Only strip trailing parenthesized annotation (e.g. "(downward)") if exact parse did not match planned nodes
+        if not exact_matched and re.search(r"\([^)]*\)\s*$", obs_dir_str):
+            s_src, s_tgt, s_type = _parse_observed_direction(obs_dir_str, strip_trailing_paren=True)
+            alt_src = obs_src if obs_src is not None else s_src
+            alt_tgt = obs_tgt if obs_tgt is not None else s_tgt
+            if (
+                alt_src is not None
+                and alt_tgt is not None
+                and (
+                    (_matches_node(str(alt_src), src_id, src_lbl) and _matches_node(str(alt_tgt), tgt_id, tgt_lbl))
+                    or (_matches_node(str(alt_src), tgt_id, tgt_lbl) and _matches_node(str(alt_tgt), src_id, src_lbl))
+                )
+            ):
+                cand_src, cand_tgt = alt_src, alt_tgt
+                if obs_type is None and s_type is not None:
+                    cand_type = s_type
+
+        obs_src, obs_tgt, obs_type = cand_src, cand_tgt, cand_type
 
     explicit_bad = (
         rb_e.get("verified") is False

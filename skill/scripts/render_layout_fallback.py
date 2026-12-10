@@ -56,7 +56,7 @@ def _select_font_family(needs_cjk: bool) -> str:
     return "DejaVu Sans"
 
 
-def _wrap_label(text: str, max_chars: int) -> str:
+def _wrap_label(text: str, max_chars: int, max_lines: int | None = None) -> str:
     if not text:
         return ""
     # CJK characters are roughly 1.8x wider than Latin characters
@@ -64,9 +64,35 @@ def _wrap_label(text: str, max_chars: int) -> str:
     if len(text) <= eff_limit:
         return text
     if " " in text and not _has_cjk(text):
-        return "\n".join(textwrap.wrap(text, width=eff_limit, break_long_words=False)[:3])
-    chunks = [text[i : i + eff_limit] for i in range(0, len(text), eff_limit)]
-    return "\n".join(chunks[:3])
+        lines = textwrap.wrap(text, width=eff_limit, break_long_words=True, break_on_hyphens=False)
+    else:
+        lines = [text[i : i + eff_limit] for i in range(0, len(text), eff_limit)]
+    if max_lines is not None:
+        lines = lines[:max_lines]
+    return "\n".join(lines)
+
+
+def _fit_label_in_box(
+    text: str,
+    bw: float,
+    bh: float,
+    base_fontsize: float,
+    min_fontsize: float = 6.8,
+) -> tuple[str, float]:
+    """Wrap text with zero truncation, dynamically scaling font size down so long labels fit inside the box."""
+    if not text:
+        return "", base_fontsize
+    fs = base_fontsize
+    usable_w = max(40.0, bw - 20.0)
+    usable_h = max(24.0, bh * 0.86)
+    while True:
+        max_chars = max(8, int(usable_w / max(4.5, fs * 0.62)))
+        wrapped = _wrap_label(text, max_chars, max_lines=None)
+        n_lines = wrapped.count("\n") + 1
+        est_height = n_lines * fs * 1.65
+        if est_height <= usable_h or fs <= min_fontsize:
+            return wrapped, round(fs, 2)
+        fs = max(min_fontsize, fs * 0.88)
 
 
 def _anchor_point(
@@ -149,6 +175,17 @@ def _hits_any_obstacle(
     return False
 
 
+def _sample_polyline(waypoints: list[tuple[float, float]], steps_per_seg: int = 16) -> list[tuple[float, float]]:
+    pts: list[tuple[float, float]] = []
+    for a, b in zip(waypoints, waypoints[1:]):
+        for i in range(steps_per_seg):
+            t = i / float(steps_per_seg)
+            pts.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+    if waypoints:
+        pts.append(waypoints[-1])
+    return pts
+
+
 def _route_edge_curve(
     start: tuple[float, float],
     end: tuple[float, float],
@@ -160,8 +197,8 @@ def _route_edge_curve(
     canvas_w: float,
     canvas_h: float,
     lane_idx: int,
-) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Return (bezier_control_points, sampled_points), pushing skip-layer edges to clear side lanes on collision."""
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]], bool]:
+    """Return (control_or_waypoints, sampled_points, is_polyline), routing around all obstacles cleanly."""
     dx = end[0] - start[0]
     dy = end[1] - start[1]
     ctrl = (0.5 * (start[0] + end[0]) + rad * dy, 0.5 * (start[1] + end[1]) - rad * dx)
@@ -169,15 +206,16 @@ def _route_edge_curve(
     default_pts = _sample_bezier(default_ctrl)
 
     if not obstacles or not _hits_any_obstacle(default_pts, obstacles, pad=10.0):
-        return default_ctrl, default_pts
+        return default_ctrl, default_pts, False
 
-    # Collision detected! Build clear outer side-lane cubic Bezier candidates staying strictly inside canvas
+    # 1. Try smooth outer side-lane cubic Bezier candidates
     candidates: list[list[tuple[float, float]]] = []
+    all_boxes = obstacles + [src_box, tgt_box]
     if orientation == "portrait":
-        max_right = max(b["x"] + b["w"] for b in obstacles + [src_box, tgt_box])
-        min_left = min(b["x"] for b in obstacles + [src_box, tgt_box])
-        right_lane_x = min(canvas_w - 28.0, max_right + 78.0 + lane_idx * 26.0)
-        left_lane_x = max(28.0, min_left - 78.0 - lane_idx * 26.0)
+        max_right = max(b["x"] + b["w"] for b in all_boxes)
+        min_left = min(b["x"] for b in all_boxes)
+        right_lane_x = min(canvas_w - 24.0, max_right + 78.0 + lane_idx * 26.0)
+        left_lane_x = max(24.0, min_left - 78.0 - lane_idx * 26.0)
 
         s_r = (src_box["x"] + src_box["w"], src_box["cy"])
         e_r = (tgt_box["x"] + tgt_box["w"], tgt_box["cy"])
@@ -189,10 +227,10 @@ def _route_edge_curve(
 
         candidates = [right_cand, left_cand] if (lane_idx % 2 == 0) else [left_cand, right_cand]
     else:
-        max_bot = max(b["y"] + b["h"] for b in obstacles + [src_box, tgt_box])
-        min_top = min(b["y"] for b in obstacles + [src_box, tgt_box])
-        bot_lane_y = min(canvas_h - 28.0, max_bot + 78.0 + lane_idx * 26.0)
-        top_lane_y = max(28.0, min_top - 78.0 - lane_idx * 26.0)
+        max_bot = max(b["y"] + b["h"] for b in all_boxes)
+        min_top = min(b["y"] for b in all_boxes)
+        bot_lane_y = min(canvas_h - 24.0, max_bot + 78.0 + lane_idx * 26.0)
+        top_lane_y = max(24.0, min_top - 78.0 - lane_idx * 26.0)
 
         s_b = (src_box["cx"], src_box["y"] + src_box["h"])
         e_b = (tgt_box["cx"], tgt_box["y"] + tgt_box["h"])
@@ -207,11 +245,41 @@ def _route_edge_curve(
     for cand in candidates:
         pts = _sample_bezier(cand)
         if not _hits_any_obstacle(pts, obstacles, pad=8.0):
-            return cand, pts
+            return cand, pts, False
 
-    # Fallback to first outer lane even if tightly packed
-    chosen = candidates[0]
-    return chosen, _sample_bezier(chosen)
+    # 2. Both default side lanes are obstructed (e.g. flanked by sibling nodes)!
+    # Build outer-perimeter orthogonal corridor exiting into clear inter-layer gap and detouring outside all obstacles.
+    corridors: list[list[tuple[float, float]]] = []
+    if orientation == "portrait":
+        going_down = tgt_box["cy"] >= src_box["cy"]
+        s_exit = (src_box["cx"], src_box["y"] + src_box["h"]) if going_down else (src_box["cx"], src_box["y"])
+        e_enter = (tgt_box["cx"], tgt_box["y"]) if going_down else (tgt_box["cx"], tgt_box["y"] + tgt_box["h"])
+        gap_y_s = (s_exit[1] + 18.0) if going_down else (s_exit[1] - 18.0)
+        gap_y_e = (e_enter[1] - 18.0) if going_down else (e_enter[1] + 18.0)
+        outer_r = min(canvas_w - 14.0, max_right + 28.0 + lane_idx * 16.0)
+        outer_l = max(14.0, min_left - 28.0 - lane_idx * 16.0)
+        r_corridor = [s_exit, (s_exit[0], gap_y_s), (outer_r, gap_y_s), (outer_r, gap_y_e), (e_enter[0], gap_y_e), e_enter]
+        l_corridor = [s_exit, (s_exit[0], gap_y_s), (outer_l, gap_y_s), (outer_l, gap_y_e), (e_enter[0], gap_y_e), e_enter]
+        corridors = [r_corridor, l_corridor] if (lane_idx % 2 == 0) else [l_corridor, r_corridor]
+    else:
+        going_right = tgt_box["cx"] >= src_box["cx"]
+        s_exit = (src_box["x"] + src_box["w"], src_box["cy"]) if going_right else (src_box["x"], src_box["cy"])
+        e_enter = (tgt_box["x"], tgt_box["cy"]) if going_right else (tgt_box["x"] + tgt_box["w"], tgt_box["cy"])
+        gap_x_s = (s_exit[0] + 18.0) if going_right else (s_exit[0] - 18.0)
+        gap_x_e = (e_enter[0] - 18.0) if going_right else (e_enter[0] + 18.0)
+        outer_b = min(canvas_h - 14.0, max_bot + 28.0 + lane_idx * 16.0)
+        outer_t = max(14.0, min_top - 28.0 - lane_idx * 16.0)
+        b_corridor = [s_exit, (gap_x_s, s_exit[1]), (gap_x_s, outer_b), (gap_x_e, outer_b), (gap_x_e, e_enter[1]), e_enter]
+        t_corridor = [s_exit, (gap_x_s, s_exit[1]), (gap_x_s, outer_t), (gap_x_e, outer_t), (gap_x_e, e_enter[1]), e_enter]
+        corridors = [b_corridor, t_corridor] if (lane_idx % 2 == 0) else [t_corridor, b_corridor]
+
+    for corr in corridors:
+        pts = _sample_polyline(corr)
+        if not _hits_any_obstacle(pts, obstacles, pad=6.0):
+            return corr, pts, True
+
+    chosen_corr = corridors[0]
+    return chosen_corr, _sample_polyline(chosen_corr), True
 
 
 def _draw_inhibition_tbar(
@@ -285,6 +353,7 @@ def render_diagram(
         )
 
     node_by_id = {n["id"]: n for n in nodes}
+    rendered_labels: dict[str, str] = {}
 
     # Draw node cards with subtle shadow
     for n in nodes:
@@ -317,45 +386,53 @@ def render_diagram(
         )
         ax.add_patch(card)
 
-        max_chars = max(10, int(bw / 11.0))
-        main_txt = _wrap_label(n["label"], max_chars)
-        sub_txt = _wrap_label(n.get("subtitle", ""), max_chars + 4)
-
-        if sub_txt:
+        has_sub = bool(str(n.get("subtitle") or "").strip())
+        if has_sub:
+            main_txt, main_fs = _fit_label_in_box(
+                n["label"], bw, bh * 0.62, base_fontsize=max(11.5, min(14.5, bw / 18.0))
+            )
+            sub_txt, sub_fs = _fit_label_in_box(
+                str(n.get("subtitle") or ""), bw, bh * 0.34, base_fontsize=max(9.2, min(11.2, bw / 23.0))
+            )
+            rendered_labels[n["id"]] = main_txt
             ax.text(
                 box["cx"],
-                box["cy"] - bh * 0.15,
+                box["cy"] - bh * 0.16,
                 main_txt,
                 ha="center",
                 va="center",
-                fontsize=max(11.5, min(14.5, bw / 18.0)),
+                fontsize=main_fs,
                 fontweight="bold",
                 color="#0F172A",
-                linespacing=1.22,
+                linespacing=1.18,
                 zorder=4,
             )
             ax.text(
                 box["cx"],
-                box["cy"] + bh * 0.23,
+                box["cy"] + bh * 0.24,
                 sub_txt,
                 ha="center",
                 va="center",
-                fontsize=max(9.2, min(11.2, bw / 23.0)),
+                fontsize=sub_fs,
                 color="#475569",
-                linespacing=1.18,
+                linespacing=1.15,
                 zorder=4,
             )
         else:
+            main_txt, main_fs = _fit_label_in_box(
+                n["label"], bw, bh, base_fontsize=max(11.5, min(15.0, bw / 17.5))
+            )
+            rendered_labels[n["id"]] = main_txt
             ax.text(
                 box["cx"],
                 box["cy"],
                 main_txt,
                 ha="center",
                 va="center",
-                fontsize=max(11.5, min(15.0, bw / 17.5)),
+                fontsize=main_fs,
                 fontweight="bold",
                 color="#0F172A",
-                linespacing=1.24,
+                linespacing=1.20,
                 zorder=4,
             )
 
@@ -403,7 +480,7 @@ def render_diagram(
             rad = 0.0
 
         obstacles = [n["box"] for n in nodes if n["id"] not in (u, v)]
-        ctrl_pts, sampled_pts = _route_edge_curve(
+        ctrl_pts, sampled_pts, is_polyline = _route_edge_curve(
             start=start,
             end=end,
             rad=rad,
@@ -415,7 +492,7 @@ def render_diagram(
             canvas_h=h,
             lane_idx=rerouted_lane_idx,
         )
-        if len(ctrl_pts) == 4:
+        if is_polyline or len(ctrl_pts) == 4:
             rerouted_lane_idx += 1
         routed_samples[e["id"]] = sampled_pts
 
@@ -429,11 +506,12 @@ def render_diagram(
         else:
             arrowstyle = "-|>,head_length=12.5,head_width=7.5"
 
-        codes = (
-            [MplPath.MOVETO, MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4]
-            if len(ctrl_pts) == 4
-            else [MplPath.MOVETO, MplPath.CURVE3, MplPath.CURVE3]
-        )
+        if is_polyline:
+            codes = [MplPath.MOVETO] + [MplPath.LINETO] * (len(ctrl_pts) - 1)
+        elif len(ctrl_pts) == 4:
+            codes = [MplPath.MOVETO, MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4]
+        else:
+            codes = [MplPath.MOVETO, MplPath.CURVE3, MplPath.CURVE3]
         mpl_path = MplPath(ctrl_pts, codes)
         patch = FancyArrowPatch(
             path=mpl_path,
@@ -491,6 +569,7 @@ def render_diagram(
         "node_count": len(nodes),
         "edge_count": len(edges),
         "rerouted_side_lane_edges": rerouted_lane_idx,
+        "rendered_labels": rendered_labels,
         "routed_samples": {eid: [[round(x, 2), round(y, 2)] for x, y in pts] for eid, pts in routed_samples.items()},
     }
 

@@ -719,3 +719,196 @@ def test_readback_reversed_arrow_blocks_delivery_nonzero(tmp_path: Path, monkeyp
     md = (out_dir / "changes.md").read_text(encoding="utf-8")
     assert "mismatch_readback(REVERSED:" in md
     assert "unverified_missing_readback" in md
+
+
+def test_readback_parenthesized_planned_node_name(tmp_path: Path) -> None:
+    """v5 regression: planned target literally named 'Output (active)' must pass 'Input → Output (active)' readback."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+    write_outputs = _load_module("write_g02_outputs")
+
+    in_dir = tmp_path / "input"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    in_dir.mkdir()
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    case_path = in_dir / "case.json"
+    case_path.write_text(
+        json.dumps({
+            "case_id": "G02-PAREN",
+            "title": "括号节点名回读测试",
+            "output_root": str(out_dir),
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "changes": {"type": "path", "required": True, "value": "changes.md"},
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (in_dir / "task.md").write_text("竖版排布。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [
+                {"id": "N1", "label": "Input"},
+                {"id": "N2", "label": "Output (active)"},
+            ],
+            "edges": [{"id": "E1", "source": "N1", "target": "N2"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    plan_path = work_dir / "layout_plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    fig_path = out_dir / "figure.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, layout_plan_path=plan_path)
+    verify_path = work_dir / "verify_report.json"
+    verify_path.write_text(json.dumps(verify_res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Exact parenthesized target name must PASS
+    rb_ok = work_dir / "rb_ok.json"
+    rb_ok.write_text(
+        json.dumps({
+            "nodes": [
+                {"id": "N1", "observed_label": "Input"},
+                {"id": "N2", "observed_label": "Output (active)"},
+            ],
+            "edges": [{"id": "E1", "observed_direction": "Input → Output (active)"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    res = write_outputs.write_outputs(
+        case_json_path=case_path,
+        output_dir=out_dir,
+        layout_plan_path=plan_path,
+        verify_report_path=verify_path,
+        readback_json_path=rb_ok,
+    )
+    assert res["status"] == "OK"
+    assert "verified_readback(Input → Output (active))" in (out_dir / "changes.md").read_text(encoding="utf-8")
+
+    # Genuine reversal with parenthesized name must STILL be rejected
+    rb_rev = work_dir / "rb_rev.json"
+    rb_rev.write_text(
+        json.dumps({
+            "nodes": [{"id": "N1", "observed_label": "Input"}, {"id": "N2", "observed_label": "Output (active)"}],
+            "edges": [{"id": "E1", "observed_direction": "Output (active) → Input"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="REVERSED"):
+        write_outputs.write_outputs(
+            case_json_path=case_path,
+            output_dir=out_dir,
+            layout_plan_path=plan_path,
+            verify_report_path=verify_path,
+            readback_json_path=rb_rev,
+        )
+
+
+def test_long_scientific_label_no_3line_truncation(tmp_path: Path) -> None:
+    """v5 regression: long scientific node label must wrap and scale dynamically with ZERO 3-line truncation."""
+    import re
+
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    _make_sample_diagram(in_dir / "original.png", width=1400, height=800)
+
+    long_label = (
+        "Phosphorylated Mitogen-Activated Protein Kinase Cascade "
+        "Regulatory Complex Subunit Alpha-2 (p-MAPK-RC-a2) Downstream Module"
+    )
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "G02-LONGLBL"}, ensure_ascii=False), encoding="utf-8")
+    (in_dir / "task.md").write_text("竖版排布。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [
+                {"id": "LONG1", "label": long_label},
+                {"id": "N2", "label": "Target"},
+            ],
+            "edges": [{"id": "E1", "source": "LONG1", "target": "N2"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    fig_path = tmp_path / "long_label.png"
+    render_res = render_fallback.render_diagram(plan, fig_path)
+    rendered = render_res["rendered_labels"]["LONG1"]
+    assert re.sub(r"\s+", " ", rendered).strip() == long_label
+    assert "Downstream Module" in rendered
+
+
+def test_obstructed_side_lanes_use_outer_corridor_zero_crossing(tmp_path: Path) -> None:
+    """v5 regression: when flanked on BOTH left & right by sibling nodes, outer corridor routes with 0 box crossings."""
+    render_fallback = _load_module("render_layout_fallback")
+
+    # Hand-crafted 3x3 grid in portrait: A (center top) -> C (center bottom) flanked by L0/R0, L1/B/R1, L2/R2
+    w, h = 1200.0, 1620.0
+    xs = [120.0, 460.0, 800.0]
+    ys = [220.0, 740.0, 1260.0]
+    bw, bh = 260.0, 130.0
+    grid_names = [
+        ["L0", "A", "R0"],
+        ["L1", "B", "R1"],
+        ["L2", "C", "R2"],
+    ]
+    nodes = []
+    for r in range(3):
+        for c in range(3):
+            nid = grid_names[r][c]
+            x, y = xs[c], ys[r]
+            nodes.append({
+                "id": nid,
+                "label": nid,
+                "subtitle": "",
+                "layer": r,
+                "slot": c,
+                "box": {"x": x, "y": y, "w": bw, "h": bh, "cx": x + bw / 2.0, "cy": y + bh / 2.0},
+                "border_hex": "#2B5C8F",
+                "fill_hex": "#DCE8F3",
+            })
+
+    plan = {
+        "title": "Obstructed Side-Lane Outer Corridor Test",
+        "target_orientation": "portrait",
+        "flow_direction": "TB",
+        "canvas": {"width": int(w), "height": int(h), "background_hex": "#FAFBFC"},
+        "nodes": nodes,
+        "edges": [
+            {"id": "E1", "source": "A", "target": "B", "type": "directed", "label": "", "layer_span": 1},
+            {"id": "E2", "source": "B", "target": "C", "type": "directed", "label": "", "layer_span": 1},
+            {"id": "E_SKIP", "source": "A", "target": "C", "type": "directed", "label": "detour", "layer_span": 2},
+        ],
+    }
+
+    fig_path = tmp_path / "outer_corridor.png"
+    render_res = render_fallback.render_diagram(plan, fig_path)
+    assert render_res["status"] == "OK"
+    assert render_res["rerouted_side_lane_edges"] >= 1
+
+    obstacles = [n["box"] for n in nodes if n["id"] not in ("A", "C")]
+    pts = render_res["routed_samples"]["E_SKIP"]
+    pad = 4.0
+    for x, y in pts[1:-1]:
+        assert 0.0 <= x <= w and 0.0 <= y <= h, f"Out of canvas bounds: ({x}, {y})"
+        for b in obstacles:
+            inside = (b["x"] - pad) <= x <= (b["x"] + b["w"] + pad) and (b["y"] - pad) <= y <= (b["y"] + b["h"] + pad)
+            assert not inside, f"E_SKIP crossed obstacle {b} at ({x}, {y})"
