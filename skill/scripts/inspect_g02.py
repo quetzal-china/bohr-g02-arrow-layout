@@ -277,24 +277,65 @@ def _normalize_edge_type(raw_type: str | None, arrow_symbol: str | None = None) 
 
 
 def _parse_edge_string(raw: str, idx: int) -> dict[str, Any] | None:
+    """Parse shorthand edge strings including leftward arrows and infix-labeled arrows."""
     s = raw.strip()
     if not s:
         return None
-    # Match patterns like "A -> B", "A --label--> B", "A -| B", "A <-> B"
-    m = re.match(r"^(.+?)\s*(<->|↔|-\||⊣|-->|->|→|=>)\s*(.+)$", s)
+
+    # 1. Bidirectional infix: "A <--binds--> B" or "A <-binds-> B"
+    m = re.match(r"^(.+?)\s+<--?\s*\[?([^\]\n<>|]+?)\]?\s*--?>\s*(.+)$", s)
+    if m:
+        src, label, tgt = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+        return {"id": f"E{idx:02d}", "source": src, "target": tgt, "type": "bidirectional", "label": label, "corrected": False, "note": ""}
+
+    # 2. Leftward infix inhibition: "A |-inhibits- B" or "A |--inhibits-- B"
+    m = re.match(r"^(.+?)\s+\|--?\s*\[?([^\]\n<>|]+?)\]?\s*--?\s*(.+)$", s)
+    if m:
+        tgt, label, src = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+        return {"id": f"E{idx:02d}", "source": src, "target": tgt, "type": "inhibition", "label": label, "corrected": False, "note": ""}
+
+    # 3. Leftward infix directed: "A <--label-- B" or "A <-label- B"
+    m = re.match(r"^(.+?)\s+<--?\s*\[?([^\]\n<>|]+?)\]?\s*--?\s*(.+)$", s)
+    if m:
+        tgt, label, src = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+        etype = _normalize_edge_type(label, "")
+        return {"id": f"E{idx:02d}", "source": src, "target": tgt, "type": etype, "label": label, "corrected": False, "note": ""}
+
+    # 4. Rightward infix (double-dash or single-dash preceded by whitespace so hyphenated names like LC-MS are safe)
+    # Matches: "A --activates--> B", "A --[activates]--> B", "A -inhibits-| B", "A -activates-> B"
+    m = re.match(r"^(.+?)\s+--\s*\[?([^\]\n<>|]+?)\]?\s*--(\||>)\s*(.+)$", s)
+    if not m:
+        m = re.match(r"^(.+?)\s+-\s*\[?([^-\n<>|\]]+?)\]?\s*-(\||>)\s*(.+)$", s)
+    if m:
+        src, label, end_cap, tgt = m.group(1).strip(), m.group(2).strip(), m.group(3).strip(), m.group(4).strip()
+        etype = "inhibition" if end_cap == "|" else _normalize_edge_type(label, "")
+        return {"id": f"E{idx:02d}", "source": src, "target": tgt, "type": etype, "label": label, "corrected": False, "note": ""}
+
+    # 5. Simple arrows: bidirectional, leftward (swap endpoints!), rightward
+    m = re.match(r"^(.+?)\s*(<->|↔|⇄|\|-|⊢|<--|<-|←|<=|-\||⊣|-->|->|→|=>)\s*(.+)$", s)
     if not m:
         return None
-    src, sym, tgt = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+    left, sym, right = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
     label = ""
-    if ":" in tgt and not tgt.startswith("http"):
-        parts = tgt.split(":", 1)
-        tgt = parts[0].strip()
+    if ":" in right and not right.startswith("http"):
+        parts = right.split(":", 1)
+        right = parts[0].strip()
         label = parts[1].strip()
+
+    if sym in ("|-", "⊢"):
+        src, tgt, etype = right, left, "inhibition"
+    elif sym in ("<--", "<-", "←", "<="):
+        src, tgt = right, left
+        etype = "dashed" if sym == "<--" else "directed"
+    else:
+        src, tgt = left, right
+        etype = _normalize_edge_type("", sym)
+
     return {
         "id": f"E{idx:02d}",
         "source": src,
         "target": tgt,
-        "type": _normalize_edge_type("", sym),
+        "type": etype,
         "label": label,
         "corrected": False,
         "note": "",
@@ -304,10 +345,11 @@ def _parse_edge_string(raw: str, idx: int) -> dict[str, Any] | None:
 def parse_relations(raw_data: Any) -> dict[str, Any]:
     """Tolerantly parse relations.json across diverse node/edge schemas."""
     if not raw_data:
-        return {"present": False, "nodes": [], "edges": [], "layout_hints": {}, "metadata": {}}
+        return {"present": False, "nodes": [], "edges": [], "unparsed_relations": [], "layout_hints": {}, "metadata": {}}
 
-    nodes_list: list[dict[str, Any]] = []
-    edges_list: list[dict[str, Any]] = []
+    nodes_list: list[Any] = []
+    edges_list: list[Any] = []
+    unparsed_relations: list[str] = []
     layout_hints: dict[str, Any] = {}
     metadata: dict[str, Any] = {}
 
@@ -318,6 +360,8 @@ def parse_relations(raw_data: Any) -> dict[str, Any]:
                 parsed = _parse_edge_string(item, idx)
                 if parsed:
                     edges_list.append(parsed)
+                elif item.strip():
+                    unparsed_relations.append(item.strip())
             elif isinstance(item, dict):
                 if any(k in item for k in ("source", "from", "src", "start", "origin")):
                     edges_list.append(item)
@@ -407,14 +451,18 @@ def parse_relations(raw_data: Any) -> dict[str, Any]:
         if isinstance(e, str):
             parsed = _parse_edge_string(e, idx)
             if not parsed:
+                if e.strip():
+                    unparsed_relations.append(e.strip())
                 continue
             e = parsed
         if not isinstance(e, dict):
+            unparsed_relations.append(str(e))
             continue
 
         src_raw = e.get("source") or e.get("from") or e.get("src") or e.get("start") or e.get("origin") or e.get("tail")
         tgt_raw = e.get("target") or e.get("to") or e.get("dst") or e.get("end") or e.get("destination") or e.get("head")
         if src_raw is None or tgt_raw is None:
+            unparsed_relations.append(json.dumps(e, ensure_ascii=False))
             continue
 
         src_s = str(src_raw).strip()
@@ -473,6 +521,7 @@ def parse_relations(raw_data: Any) -> dict[str, Any]:
         "edge_count": len(norm_edges),
         "nodes": norm_nodes,
         "edges": norm_edges,
+        "unparsed_relations": unparsed_relations,
         "layout_hints": layout_hints,
         "metadata": metadata,
     }

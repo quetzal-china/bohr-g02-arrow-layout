@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,110 @@ def _index_readback(readback_data: Any) -> tuple[dict[str, dict[str, Any]], dict
     return node_map, edge_map, summary
 
 
+def _parse_observed_direction(text: str) -> tuple[str | None, str | None, str | None]:
+    """Parse observed direction string like 'A -> B', 'B <- A', 'A -| B' into (src, tgt, type)."""
+    s = re.sub(r"\([^)]*\)\s*$", "", text.strip()).strip()
+    m = re.match(r"^(.+?)\s*(<->|↔|⇄|\|-|⊢|<--|<-|←|<=|-\||⊣|-->|->|→|=>)\s*(.+)$", s)
+    if not m:
+        return None, None, None
+    left, sym, right = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+    if sym in ("|-", "⊢"):
+        return right, left, "inhibition"
+    if sym in ("<--", "<-", "←", "<="):
+        return right, left, "dashed" if sym == "<--" else "directed"
+    if sym in ("<->", "↔", "⇄"):
+        return left, right, "bidirectional"
+    if sym in ("-|", "⊣"):
+        return left, right, "inhibition"
+    return left, right, "dashed" if sym == "-->" else "directed"
+
+
+def _norm_token(s: str) -> str:
+    return re.sub(r"\s+", " ", s.strip()).lower()
+
+
+def _matches_node(observed: str, node_id: str, node_label: str) -> bool:
+    obs = _norm_token(observed)
+    return obs in (_norm_token(node_id), _norm_token(node_label))
+
+
+def _evaluate_edge_readback(
+    edge: dict[str, Any],
+    rb_e: dict[str, Any] | None,
+    has_readback: bool,
+) -> tuple[str, str | None]:
+    """Compare observed readback edge against planned edge. Returns (cell_text, mismatch_error_or_None)."""
+    if not has_readback:
+        return "planned_from_relations (no visual readback attached)", None
+    if rb_e is None:
+        return "unverified_missing_readback", None
+
+    eid = str(edge["id"])
+    src_id = str(edge["source"])
+    tgt_id = str(edge["target"])
+    src_lbl = str(edge.get("source_label") or src_id)
+    tgt_lbl = str(edge.get("target_label") or tgt_id)
+    planned_type = str(edge.get("type", "directed")).lower()
+
+    obs_src = rb_e.get("observed_source") or rb_e.get("source") or rb_e.get("from")
+    obs_tgt = rb_e.get("observed_target") or rb_e.get("target") or rb_e.get("to")
+    obs_type = rb_e.get("observed_type") or rb_e.get("type")
+    obs_dir_str = str(rb_e.get("observed_direction") or rb_e.get("direction") or "").strip()
+
+    if (obs_src is None or obs_tgt is None) and obs_dir_str:
+        p_src, p_tgt, p_type = _parse_observed_direction(obs_dir_str)
+        if obs_src is None:
+            obs_src = p_src
+        if obs_tgt is None:
+            obs_tgt = p_tgt
+        if obs_type is None and p_type is not None:
+            obs_type = p_type
+
+    explicit_bad = (
+        rb_e.get("verified") is False
+        or str(rb_e.get("status", "")).lower() in ("mismatch", "fail", "wrong", "reversed", "inverted", "missing")
+    )
+
+    # Check actual endpoints if observed
+    if obs_src is not None and obs_tgt is not None:
+        obs_s_str, obs_t_str = str(obs_src).strip(), str(obs_tgt).strip()
+        if planned_type == "bidirectional":
+            forward_ok = _matches_node(obs_s_str, src_id, src_lbl) and _matches_node(obs_t_str, tgt_id, tgt_lbl)
+            reverse_ok = _matches_node(obs_s_str, tgt_id, tgt_lbl) and _matches_node(obs_t_str, src_id, src_lbl)
+            if not (forward_ok or reverse_ok):
+                err = f"Edge {eid} endpoint mismatch: observed '{obs_s_str} <-> {obs_t_str}', expected '{src_lbl} <-> {tgt_lbl}'"
+                return f"mismatch_readback({obs_s_str} -> {obs_t_str})", err
+        else:
+            forward_ok = _matches_node(obs_s_str, src_id, src_lbl) and _matches_node(obs_t_str, tgt_id, tgt_lbl)
+            reversed_hit = _matches_node(obs_s_str, tgt_id, tgt_lbl) and _matches_node(obs_t_str, src_id, src_lbl)
+            if reversed_hit:
+                err = f"Edge {eid} REVERSED in readback: observed '{obs_s_str} -> {obs_t_str}', expected '{src_lbl} -> {tgt_lbl}'"
+                return f"mismatch_readback(REVERSED: {obs_s_str} -> {obs_t_str})", err
+            if not forward_ok:
+                err = f"Edge {eid} endpoint mismatch: observed '{obs_s_str} -> {obs_t_str}', expected '{src_lbl} -> {tgt_lbl}'"
+                return f"mismatch_readback({obs_s_str} -> {obs_t_str})", err
+
+        if obs_type is not None:
+            norm_obs_t = str(obs_type).strip().lower()
+            if norm_obs_t and norm_obs_t != planned_type and not (planned_type == "dashed" and norm_obs_t == "directed"):
+                err = f"Edge {eid} type mismatch: observed '{norm_obs_t}', expected '{planned_type}'"
+                return f"mismatch_readback(type={norm_obs_t})", err
+
+        if explicit_bad:
+            err = f"Edge {eid} marked failed/mismatch in readback"
+            return f"mismatch_readback({obs_dir_str or f'{obs_s_str} -> {obs_t_str}'})", err
+
+        return f"verified_readback({obs_dir_str or f'{obs_s_str} -> {obs_t_str}'})", None
+
+    # No endpoints provided in readback item
+    if explicit_bad:
+        err = f"Edge {eid} marked failed/mismatch in readback"
+        return f"mismatch_readback({obs_dir_str or 'failed'})", err
+    if rb_e.get("verified") is True:
+        return f"verified_readback({obs_dir_str or 'confirmed'})", None
+    return "unverified_missing_readback", None
+
+
 def _build_changes_md(
     case_json: dict[str, Any],
     plan: dict[str, Any],
@@ -69,7 +174,7 @@ def _build_changes_md(
     render_method: str,
     vlm_notes: str | None,
     readback_data: Any = None,
-) -> str:
+) -> tuple[str, list[str]]:
     case_id = case_json.get("case_id", "UNKNOWN")
     title = case_json.get("title") or plan.get("title") or "Relationship Diagram Relayout"
     orig_size = plan.get("original_size", [0, 0])
@@ -77,7 +182,8 @@ def _build_changes_md(
     stats = plan.get("stats", {})
     metrics = verify_report.get("metrics", {})
     rb_nodes, rb_edges, rb_summary = _index_readback(readback_data)
-    has_readback = bool(rb_nodes or rb_edges or rb_summary)
+    has_readback = readback_data is not None
+    readback_mismatches: list[str] = []
 
     lines: list[str] = [
         f"# 修改说明 — {case_id}: {title}",
@@ -99,12 +205,19 @@ def _build_changes_md(
         sub = f" ({n['subtitle']})" if n.get("subtitle") else ""
         nid = str(n["id"])
         rb = rb_nodes.get(nid)
-        if rb is not None:
-            obs = str(rb.get("observed_label") or rb.get("text") or n["label"]).strip()
-            ok = rb.get("verified", True)
-            status_cell = f"verified_readback (`{obs}`)" if ok else f"mismatch_readback (`{obs}`)"
-        else:
+        if not has_readback:
             status_cell = "planned_from_relations (no visual readback attached)"
+        elif rb is None:
+            status_cell = "unverified_missing_readback"
+        else:
+            obs = str(rb.get("observed_label") or rb.get("text") or "").strip()
+            if rb.get("verified") is False or str(rb.get("status", "")).lower() in ("mismatch", "missing", "fail"):
+                status_cell = f"mismatch_readback (`{obs or 'missing'}`)"
+                readback_mismatches.append(f"Node {nid} mismatch/missing in readback: observed='{obs}'")
+            elif obs or rb.get("verified") is True:
+                status_cell = f"verified_readback (`{obs or n['label']}`)"
+            else:
+                status_cell = "unverified_missing_readback"
         lines.append(f"| `{nid}` | {n['label']}{sub} | Layer {int(n.get('layer', 0)) + 1} | {status_cell} |")
 
     lines.extend([
@@ -127,13 +240,10 @@ def _build_changes_md(
         if e.get("note") and e.get("note") != e.get("previous_direction"):
             tags.append(str(e["note"]))
         eid = str(e["id"])
-        rb_e = rb_edges.get(eid)
-        if rb_e is not None:
-            obs_dir = str(rb_e.get("observed_direction") or rb_e.get("direction") or "").strip()
-            ok_e = rb_e.get("verified", True)
-            tags.append(f"verified_readback({obs_dir or 'ok'})" if ok_e else f"mismatch_readback({obs_dir or 'check'})")
-        else:
-            tags.append("planned_from_relations (no visual readback attached)")
+        rb_cell, rb_err = _evaluate_edge_readback(e, rb_edges.get(eid), has_readback)
+        if rb_err:
+            readback_mismatches.append(rb_err)
+        tags.append(rb_cell)
         note_str = "；".join(tags)
         prev_col = str(e.get("previous_direction") or "").strip()
         if not prev_col:
@@ -159,11 +269,11 @@ def _build_changes_md(
     if combined_vlm:
         lines.append(f"- **VLM/OCR 回读核验**: {combined_vlm}")
     elif has_readback:
-        lines.append(f"- **VLM/OCR 回读核验**: 已附加结构化回读证据（核验节点 {len(rb_nodes)} 项、有向边 {len(rb_edges)} 项）。")
+        lines.append(f"- **VLM/OCR 回读核验**: 已附加结构化回读证据（核验节点 {len(rb_nodes)} 项、有向边 {len(rb_edges)} 项，发现错配 {len(readback_mismatches)} 项）。")
     else:
         lines.append("- **VLM/OCR 回读核验**: 未附加视觉回读结果（`no visual readback attached`），以上表格为基于 `relations.json` 拓扑蓝图与定量像素审计的规划对照。")
 
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", readback_mismatches
 
 
 def write_outputs(
@@ -198,10 +308,17 @@ def write_outputs(
     if "changes" in contract:
         changes_filename, _, _ = _resolve_contract_entry("changes", contract["changes"])
 
-    changes_md = _build_changes_md(case_json, plan, verify_report, render_method, vlm_notes, readback_data=readback_data)
+    changes_md, readback_mismatches = _build_changes_md(
+        case_json, plan, verify_report, render_method, vlm_notes, readback_data=readback_data
+    )
     changes_path = out_root / changes_filename
     changes_path.parent.mkdir(parents=True, exist_ok=True)
     changes_path.write_text(changes_md, encoding="utf-8")
+
+    if readback_mismatches:
+        raise ValueError(
+            "Readback verification mismatch(es) detected — blocking delivery: " + "; ".join(readback_mismatches)
+        )
 
     # Build result.json and verify all required contract paths exist and are non-empty
     result_payload: dict[str, Any] = {"case_id": case_id}

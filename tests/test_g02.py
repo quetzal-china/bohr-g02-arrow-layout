@@ -545,3 +545,177 @@ def test_blueprint_only_prompt_no_contradiction_and_readback_json(tmp_path: Path
     assert "verified_readback (`Input A`)" in md_with_rb
     assert "verified_readback(Input A -> Output B (downward))" in md_with_rb
     assert "VLM audited 2/2 nodes and 1/1 arrow." in md_with_rb
+
+
+def test_shorthand_leftward_and_infix_relations_parsing() -> None:
+    """Regression: leftward arrows swap endpoints; infix labels never create ghost nodes; unparseable items logged."""
+    inspect_g02 = _load_module("inspect_g02")
+    raw = {
+        "edges": [
+            "A ← B",
+            "C <- D",
+            "X --activates--> Y",
+            "P -inhibits-| Q",
+            "M <--feedback-- N",
+            "unparseable_garbage_line",
+        ]
+    }
+    parsed = inspect_g02.parse_relations(raw)
+    edges = parsed["edges"]
+    node_ids = {n["id"] for n in parsed["nodes"]}
+    assert len(edges) == 5
+    assert parsed["unparsed_relations"] == ["unparseable_garbage_line"]
+
+    # Leftward arrows swapped to source=right, target=left
+    assert (edges[0]["source"], edges[0]["target"]) == ("B", "A")
+    assert (edges[1]["source"], edges[1]["target"]) == ("D", "C")
+
+    # Infix-labeled arrows preserve pure endpoint names & extract label/type
+    assert (edges[2]["source"], edges[2]["target"], edges[2]["label"], edges[2]["type"]) == ("X", "Y", "activates", "directed")
+    assert (edges[3]["source"], edges[3]["target"], edges[3]["label"], edges[3]["type"]) == ("P", "Q", "inhibits", "inhibition")
+    assert (edges[4]["source"], edges[4]["target"], edges[4]["label"]) == ("N", "M", "feedback")
+
+    # Zero ghost nodes containing dashes
+    assert all("--" not in nid and "-inhibits" not in nid for nid in node_ids)
+    assert node_ids == {"A", "B", "C", "D", "X", "Y", "P", "Q", "M", "N"}
+
+
+def test_skip_layer_edge_clears_intermediate_node_box(tmp_path: Path) -> None:
+    """Regression: vertical chain A->B->C + skip-layer A->C must route cleanly around B with zero box intersection."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "G02-SKIP", "title": "跨层边绕行测试"}, ensure_ascii=False), encoding="utf-8")
+    (in_dir / "task.md").write_text("竖版排布 A -> B -> C 且存在跨层边 A -> C。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [
+                {"id": "A", "label": "Upstream Trigger A"},
+                {"id": "B", "label": "Intermediate Relay B"},
+                {"id": "C", "label": "Downstream Effect C"},
+            ],
+            "edges": [
+                {"id": "E1", "source": "A", "target": "B", "label": "step 1"},
+                {"id": "E2", "source": "B", "target": "C", "label": "step 2"},
+                {"id": "E3", "source": "A", "target": "C", "label": "direct bypass"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    fig_path = tmp_path / "skip_layer.png"
+    render_res = render_fallback.render_diagram(plan, fig_path)
+    assert render_res["status"] == "OK"
+    assert render_res["rerouted_side_lane_edges"] >= 1
+
+    box_b = next(n["box"] for n in plan["nodes"] if n["id"] == "B")
+    e3_pts = render_res["routed_samples"]["E3"]
+    pad = 8.0
+    for x, y in e3_pts[1:-1]:
+        inside_b = (box_b["x"] - pad) <= x <= (box_b["x"] + box_b["w"] + pad) and (box_b["y"] - pad) <= y <= (box_b["y"] + box_b["h"] + pad)
+        assert not inside_b, f"Skip-layer edge E3 intersected intermediate node B box at ({x}, {y}), B={box_b}"
+        assert 0.0 <= x <= plan["canvas"]["width"] and 0.0 <= y <= plan["canvas"]["height"]
+
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, target_orientation="portrait")
+    assert verify_res["status"] == "PASS", f"Verify failed: {verify_res}"
+
+
+def test_readback_reversed_arrow_blocks_delivery_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: readback observing reversed arrow B->A when plan expects A->B MUST block delivery with non-zero exit."""
+    inspect_g02 = _load_module("inspect_g02")
+    build_layout_plan = _load_module("build_layout_plan")
+    render_fallback = _load_module("render_layout_fallback")
+    verify_g02 = _load_module("verify_g02")
+    write_outputs = _load_module("write_g02_outputs")
+
+    in_dir = tmp_path / "input"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    in_dir.mkdir()
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    orig_png = in_dir / "original.png"
+    _make_sample_diagram(orig_png, width=1400, height=800)
+
+    case_path = in_dir / "case.json"
+    case_path.write_text(
+        json.dumps({
+            "case_id": "G02-REVERSED-BLOCK",
+            "title": "回读反向箭头拦截测试",
+            "output_root": str(out_dir),
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "changes": {"type": "path", "required": True, "value": "changes.md"},
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (in_dir / "task.md").write_text("竖版排布。", encoding="utf-8")
+    (in_dir / "relations.json").write_text(
+        json.dumps({
+            "target_layout": "portrait",
+            "nodes": [{"id": "A", "label": "Node A"}, {"id": "B", "label": "Node B"}, {"id": "C", "label": "Node C"}],
+            "edges": [
+                {"id": "E1", "source": "A", "target": "B"},
+                {"id": "E2", "source": "B", "target": "C"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    report = inspect_g02.inspect_case(in_dir)
+    plan, _ = build_layout_plan.build_layout_plan(report)
+    plan_path = work_dir / "layout_plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    fig_path = out_dir / "figure.png"
+    render_fallback.render_diagram(plan, fig_path)
+    verify_res = verify_g02.verify_figure(fig_path, original_path=orig_png, layout_plan_path=plan_path)
+    verify_path = work_dir / "verify_report.json"
+    verify_path.write_text(json.dumps(verify_res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Readback observes E1 REVERSED (B -> A) without even setting verified=False, and omits E2!
+    rb_path = work_dir / "readback_bad.json"
+    rb_path.write_text(
+        json.dumps({
+            "nodes": [
+                {"id": "A", "observed_label": "Node A"},
+                {"id": "B", "observed_label": "Node B"},
+                {"id": "C", "observed_label": "Node C"},
+            ],
+            "edges": [
+                {"id": "E1", "observed_source": "B", "observed_target": "A"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "write_g02_outputs.py",
+            "--case-json", str(case_path),
+            "--output-dir", str(out_dir),
+            "--layout-plan", str(plan_path),
+            "--verify-report", str(verify_path),
+            "--readback-json", str(rb_path),
+        ],
+    )
+    exit_code = write_outputs.main()
+    assert exit_code != 0, "Expected non-zero exit code when readback detects reversed arrow!"
+    assert not (out_dir / "result.json").exists(), "result.json must NOT be written on readback mismatch!"
+    md = (out_dir / "changes.md").read_text(encoding="utf-8")
+    assert "mismatch_readback(REVERSED:" in md
+    assert "unverified_missing_readback" in md

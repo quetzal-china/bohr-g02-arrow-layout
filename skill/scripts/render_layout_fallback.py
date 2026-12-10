@@ -22,6 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.path import Path as MplPath
 import numpy as np
 
 
@@ -111,26 +112,121 @@ def _choose_sides(
         return ("bottom", "top") if dy >= 0 else ("top", "bottom")
 
 
-def _draw_inhibition_tbar(
-    ax: Any,
+def _sample_bezier(ctrl_pts: list[tuple[float, float]], n: int = 48) -> list[tuple[float, float]]:
+    pts: list[tuple[float, float]] = []
+    if len(ctrl_pts) == 3:
+        p0, p1, p2 = ctrl_pts
+        for i in range(n + 1):
+            t = i / float(n)
+            mt = 1.0 - t
+            x = mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0]
+            y = mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1]
+            pts.append((x, y))
+    elif len(ctrl_pts) == 4:
+        p0, p1, p2, p3 = ctrl_pts
+        for i in range(n + 1):
+            t = i / float(n)
+            mt = 1.0 - t
+            x = (mt**3) * p0[0] + 3.0 * (mt**2) * t * p1[0] + 3.0 * mt * (t**2) * p2[0] + (t**3) * p3[0]
+            y = (mt**3) * p0[1] + 3.0 * (mt**2) * t * p1[1] + 3.0 * mt * (t**2) * p2[1] + (t**3) * p3[1]
+            pts.append((x, y))
+    else:
+        pts = list(ctrl_pts)
+    return pts
+
+
+def _hits_any_obstacle(
+    points: list[tuple[float, float]],
+    obstacles: list[dict[str, float]],
+    pad: float = 10.0,
+) -> bool:
+    # Exclude exact endpoints (t=0, t=1) which sit on source/target borders
+    interior = points[1:-1] if len(points) > 2 else points
+    for x, y in interior:
+        for b in obstacles:
+            if (b["x"] - pad) <= x <= (b["x"] + b["w"] + pad) and (b["y"] - pad) <= y <= (b["y"] + b["h"] + pad):
+                return True
+    return False
+
+
+def _route_edge_curve(
     start: tuple[float, float],
     end: tuple[float, float],
     rad: float,
+    src_box: dict[str, float],
+    tgt_box: dict[str, float],
+    obstacles: list[dict[str, float]],
+    orientation: str,
+    canvas_w: float,
+    canvas_h: float,
+    lane_idx: int,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """Return (bezier_control_points, sampled_points), pushing skip-layer edges to clear side lanes on collision."""
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    ctrl = (0.5 * (start[0] + end[0]) + rad * dy, 0.5 * (start[1] + end[1]) - rad * dx)
+    default_ctrl = [start, ctrl, end]
+    default_pts = _sample_bezier(default_ctrl)
+
+    if not obstacles or not _hits_any_obstacle(default_pts, obstacles, pad=10.0):
+        return default_ctrl, default_pts
+
+    # Collision detected! Build clear outer side-lane cubic Bezier candidates staying strictly inside canvas
+    candidates: list[list[tuple[float, float]]] = []
+    if orientation == "portrait":
+        max_right = max(b["x"] + b["w"] for b in obstacles + [src_box, tgt_box])
+        min_left = min(b["x"] for b in obstacles + [src_box, tgt_box])
+        right_lane_x = min(canvas_w - 28.0, max_right + 78.0 + lane_idx * 26.0)
+        left_lane_x = max(28.0, min_left - 78.0 - lane_idx * 26.0)
+
+        s_r = (src_box["x"] + src_box["w"], src_box["cy"])
+        e_r = (tgt_box["x"] + tgt_box["w"], tgt_box["cy"])
+        right_cand = [s_r, (right_lane_x, s_r[1]), (right_lane_x, e_r[1]), e_r]
+
+        s_l = (src_box["x"], src_box["cy"])
+        e_l = (tgt_box["x"], tgt_box["cy"])
+        left_cand = [s_l, (left_lane_x, s_l[1]), (left_lane_x, e_l[1]), e_l]
+
+        candidates = [right_cand, left_cand] if (lane_idx % 2 == 0) else [left_cand, right_cand]
+    else:
+        max_bot = max(b["y"] + b["h"] for b in obstacles + [src_box, tgt_box])
+        min_top = min(b["y"] for b in obstacles + [src_box, tgt_box])
+        bot_lane_y = min(canvas_h - 28.0, max_bot + 78.0 + lane_idx * 26.0)
+        top_lane_y = max(28.0, min_top - 78.0 - lane_idx * 26.0)
+
+        s_b = (src_box["cx"], src_box["y"] + src_box["h"])
+        e_b = (tgt_box["cx"], tgt_box["y"] + tgt_box["h"])
+        bot_cand = [s_b, (s_b[0], bot_lane_y), (e_b[0], bot_lane_y), e_b]
+
+        s_t = (src_box["cx"], src_box["y"])
+        e_t = (tgt_box["cx"], tgt_box["y"])
+        top_cand = [s_t, (s_t[0], top_lane_y), (e_t[0], top_lane_y), e_t]
+
+        candidates = [bot_cand, top_cand] if (lane_idx % 2 == 0) else [top_cand, bot_cand]
+
+    for cand in candidates:
+        pts = _sample_bezier(cand)
+        if not _hits_any_obstacle(pts, obstacles, pad=8.0):
+            return cand, pts
+
+    # Fallback to first outer lane even if tightly packed
+    chosen = candidates[0]
+    return chosen, _sample_bezier(chosen)
+
+
+def _draw_inhibition_tbar(
+    ax: Any,
+    prev_pt: tuple[float, float],
+    end: tuple[float, float],
     color: str,
     bar_half_len: float = 14.0,
     lw: float = 3.6,
 ) -> None:
     """Draw a perpendicular flat T-bar at the target endpoint for inhibition edges."""
-    dx = end[0] - start[0]
-    dy = end[1] - start[1]
-    # Approximate arrival tangent for quadratic arc3 curve
-    mid_x = 0.5 * (start[0] + end[0]) - rad * dy
-    mid_y = 0.5 * (start[1] + end[1]) + rad * dx
-    tx = end[0] - mid_x
-    ty = end[1] - mid_y
+    tx = end[0] - prev_pt[0]
+    ty = end[1] - prev_pt[1]
     norm = math.hypot(tx, ty) or 1.0
     ux, uy = tx / norm, ty / norm
-    # Perpendicular unit vector
     px, py = -uy, ux
     ax.plot(
         [end[0] - px * bar_half_len, end[0] + px * bar_half_len],
@@ -279,7 +375,9 @@ def render_diagram(
         out_buckets[(e["source"], s_side)].append(idx)
         in_buckets[(e["target"], t_side)].append(idx)
 
-    # Draw directed edges
+    # Draw directed edges with collision-free side-lane routing
+    rerouted_lane_idx = 0
+    routed_samples: dict[str, list[tuple[float, float]]] = {}
     for idx, e in enumerate(edges):
         u, v = e["source"], e["target"]
         src_box = node_by_id[u]["box"]
@@ -304,6 +402,23 @@ def render_diagram(
         else:
             rad = 0.0
 
+        obstacles = [n["box"] for n in nodes if n["id"] not in (u, v)]
+        ctrl_pts, sampled_pts = _route_edge_curve(
+            start=start,
+            end=end,
+            rad=rad,
+            src_box=src_box,
+            tgt_box=tgt_box,
+            obstacles=obstacles,
+            orientation=orientation,
+            canvas_w=w,
+            canvas_h=h,
+            lane_idx=rerouted_lane_idx,
+        )
+        if len(ctrl_pts) == 4:
+            rerouted_lane_idx += 1
+        routed_samples[e["id"]] = sampled_pts
+
         edge_color = "#B91C1C" if etype == "inhibition" else ("#1D4ED8" if e.get("corrected") else "#334155")
         linestyle = "--" if etype == "dashed" else "-"
 
@@ -314,11 +429,15 @@ def render_diagram(
         else:
             arrowstyle = "-|>,head_length=12.5,head_width=7.5"
 
+        codes = (
+            [MplPath.MOVETO, MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4]
+            if len(ctrl_pts) == 4
+            else [MplPath.MOVETO, MplPath.CURVE3, MplPath.CURVE3]
+        )
+        mpl_path = MplPath(ctrl_pts, codes)
         patch = FancyArrowPatch(
-            posA=start,
-            posB=end,
+            path=mpl_path,
             arrowstyle=arrowstyle,
-            connectionstyle=f"arc3,rad={rad}",
             color=edge_color,
             linewidth=3.0,
             linestyle=linestyle,
@@ -329,19 +448,17 @@ def render_diagram(
         ax.add_patch(patch)
 
         if etype == "inhibition":
-            _draw_inhibition_tbar(ax, start, end, rad, edge_color)
+            _draw_inhibition_tbar(ax, sampled_pts[-2], sampled_pts[-1], edge_color)
 
-        # Edge label white pill badge with slight stagger along curve to avoid sibling collisions
+        # Edge label white pill badge positioned along actual routed curve
         elabel = str(e.get("label") or "").strip()
         if elabel:
-            dx = end[0] - start[0]
-            dy = end[1] - start[1]
-            t_pos = 0.5
+            frac = 0.5
             if len(in_list) > 1 or len(out_list) > 1:
                 rank_in = in_list.index(idx) if len(in_list) > 1 else out_list.index(idx)
-                t_pos = 0.42 + 0.16 * (rank_in % 2)
-            mx = start[0] + t_pos * dx - 0.5 * rad * dy
-            my = start[1] + t_pos * dy + 0.5 * rad * dx
+                frac = 0.42 + 0.16 * (rank_in % 2)
+            sample_i = min(len(sampled_pts) - 1, max(0, int(round(frac * (len(sampled_pts) - 1)))))
+            mx, my = sampled_pts[sample_i]
             ax.text(
                 mx,
                 my,
@@ -373,6 +490,8 @@ def render_diagram(
         "font_family": font_family,
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "rerouted_side_lane_edges": rerouted_lane_idx,
+        "routed_samples": {eid: [[round(x, 2), round(y, 2)] for x, y in pts] for eid, pts in routed_samples.items()},
     }
 
 
