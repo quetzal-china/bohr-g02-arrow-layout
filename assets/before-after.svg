@@ -1,66 +1,86 @@
-<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 1200 480" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <title>Correct the arrow. Reflow the diagram.</title>
-  <desc>Illustrative comparison using the same four nodes. The left reverses Source to Branch A and crosses the convergence edges. The right restores direction and gives the two arriving edges separate anchors.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="compare-title compare-desc">
+  <title id="compare-title">Bohr G02 · Arrow correction and portrait reflow</title>
+  <desc id="compare-desc">The Before diagram has a reversed arrow from Branch A into Source and crossing edges whose annotations crowd the Target approach. The After diagram routes both branches top to bottom on orthogonal paths and enters Target at separate 18 and 82 percent anchors.</desc>
   <defs>
-    <marker id="bad" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-      <path d="M0 0L8 4L0 8Z" fill="#B83A4B"/>
+    <style type="text/css">
+      .serif { font-family: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', FangSong_GB2312, STFangsong, 'Songti SC', 'Times New Roman', serif; }
+      .mono { font-family: 'JetBrains Mono', 'SF Mono', Consolas, 'Liberation Mono', ui-monospace, monospace; }
+      .before-edge { fill: none; stroke: #C85D3E; stroke-width: 1.55; marker-end: url(#compare-clay); }
+      .after-edge { fill: none; stroke: #2B5E4E; stroke-width: 1.5; stroke-linejoin: round; marker-end: url(#compare-pine); }
+      .node-label { font-size: 11px; text-anchor: middle; fill: #141413; }
+    </style>
+    <marker id="compare-clay" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0L7 4L0 8Z" fill="#C85D3E"/>
     </marker>
-    <marker id="good" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-      <path d="M0 0L8 4L0 8Z" fill="#0F766E"/>
+    <marker id="compare-pine" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0L7 4L0 8Z" fill="#2B5E4E"/>
+    </marker>
+    <marker id="compare-neutral" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0L7 4L0 8Z" fill="#7A756B"/>
     </marker>
   </defs>
-  <rect x="1" y="1" width="1198" height="478" rx="16" fill="#FAFBFC" stroke="#E2E8F0"/>
-  <text x="48" y="44" font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="13" fill="#0F766E">G02 / BEFORE AND AFTER</text>
-  <text x="46" y="83" font-size="34" font-weight="700" fill="#0F172A">Correct the arrow. Reflow the diagram.</text>
-  <rect x="48" y="108" width="536" height="300" rx="12" fill="#FFF7F7" stroke="#F5CED2"/>
-  <rect x="616" y="108" width="536" height="300" rx="12" fill="#FFFFFF" stroke="#DDE5EE"/>
-  <g font-size="18" font-weight="700">
-    <text x="68" y="137" fill="#9F3040">Before · Tangled routing</text>
-    <text x="636" y="137" fill="#0F766E">After · Deterministic reflow</text>
+
+  <rect x="1" y="1" width="1198" height="438" rx="16" fill="#FAF9F6" stroke="#DED9CE" stroke-width="1.2"/>
+  <path d="M48 45H79" fill="none" stroke="#C85D3E" stroke-width="1.6"/>
+  <text x="91" y="49" class="mono" fill="#C85D3E" font-size="11" font-weight="700" letter-spacing="1.35">G02 / ARROW CORRECTION &amp; PORTRAIT REFLOW</text>
+  <text x="48" y="93" class="serif" fill="#141413" font-size="32" font-weight="700" letter-spacing="-0.65">Correct reversed arrows and reflow cleanly without crossings</text>
+
+  <rect x="48" y="118" width="540" height="230" rx="10" fill="#FBF0EC" stroke="#E8C4B6" stroke-width="1.1"/>
+  <rect x="612" y="118" width="540" height="230" rx="10" fill="#EEF5F1" stroke="#C1D8CD" stroke-width="1.1"/>
+  <g class="serif" fill="#141413" font-size="17">
+    <text x="68" y="145"><tspan fill="#C85D3E" font-weight="700">Before</tspan><tspan> · Tangled &amp; Reversed Routing</tspan></text>
+    <text x="632" y="145"><tspan fill="#2B5E4E" font-weight="700">After</tspan><tspan> · Deterministic Kahn Reflow</tspan></text>
   </g>
-  <g fill="none" stroke="#B83A4B" stroke-width="2" stroke-linecap="round" marker-end="url(#bad)">
-    <path d="M184 253L283 194"/>
-    <path d="M345 194L444 253"/>
-    <path d="M184 287L334 344"/>
-    <path d="M444 287L294 344"/>
+  <path d="M68 156H568M632 156H1132" fill="none" stroke="#E4DFD4" stroke-width="1.1"/>
+
+  <path class="before-edge" d="M211 224L279 199"/>
+  <path d="M356 199L427 224" fill="none" stroke="#7A756B" stroke-width="1.45" marker-end="url(#compare-neutral)"/>
+  <path class="before-edge" d="M211 252L353 310"/>
+  <path class="before-edge" d="M427 252L283 310"/>
+  <text x="120" y="210" class="mono" fill="#C85D3E" font-size="11">Reversed arrow</text>
+  <path d="M223 207H239L244 212" fill="none" stroke="#C85D3E" stroke-width="1.1"/>
+
+  <path class="after-edge" d="M857 199V211H765V224"/>
+  <path class="after-edge" d="M907 199V211H999V224"/>
+  <path class="after-edge" d="M765 252V279H837.2V310"/>
+  <path class="after-edge" d="M999 252V279H926.8V310"/>
+  <g class="mono" fill="#2B5E4E" font-size="10.5" text-anchor="middle">
+    <text x="779" y="300">Branch A → Target</text>
+    <text x="985" y="300">Branch B → Target</text>
   </g>
-  <g fill="#FFFFFF" stroke="#D8A3AA">
-    <rect x="258" y="160" width="112" height="34" rx="6"/>
-    <rect x="128" y="253" width="112" height="34" rx="6"/>
-    <rect x="388" y="253" width="112" height="34" rx="6"/>
-    <rect x="258" y="344" width="112" height="34" rx="6"/>
+
+  <g stroke-width="1.1">
+    <rect x="260" y="171" width="116" height="28" rx="5" fill="#FFFFFF" stroke="#E8C4B6"/>
+    <rect x="144" y="224" width="112" height="28" rx="5" fill="#FFFFFF" stroke="#E8C4B6"/>
+    <rect x="380" y="224" width="112" height="28" rx="5" fill="#FFFFFF" stroke="#E8C4B6"/>
+    <rect x="248" y="310" width="140" height="28" rx="5" fill="#FFFFFF" stroke="#E8C4B6"/>
+    <rect x="824" y="171" width="116" height="28" rx="5" fill="#FFFFFF" stroke="#C1D8CD"/>
+    <rect x="709" y="224" width="112" height="28" rx="5" fill="#FFFFFF" stroke="#C1D8CD"/>
+    <rect x="943" y="224" width="112" height="28" rx="5" fill="#FFFFFF" stroke="#C1D8CD"/>
+    <rect x="812" y="310" width="140" height="28" rx="5" fill="#FFFFFF" stroke="#C1D8CD"/>
   </g>
-  <g font-size="13" fill="#9F3040">
-    <text x="92" y="209">Reversed direction</text>
-    <text x="322" y="300" font-weight="700">Branch A to Target</text>
-    <text x="330" y="308" font-weight="700">Branch B to Target</text>
+  <g class="mono node-label">
+    <text x="318" y="189">Source</text>
+    <text x="200" y="242">Branch A</text>
+    <text x="436" y="242">Branch B</text>
+    <text x="318" y="328">Target</text>
+    <text x="882" y="189">Source</text>
+    <text x="765" y="242">Branch A</text>
+    <text x="999" y="242">Branch B</text>
+    <text x="882" y="328">Target</text>
   </g>
-  <g fill="none" stroke="#0F766E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#good)">
-    <path d="M884 194V220H754V253"/>
-    <path d="M884 194V220H1014V253"/>
-    <path d="M754 287V316H864V344"/>
-    <path d="M1014 287V316H904V344"/>
+  <g class="mono" fill="#C85D3E" font-size="10">
+    <path d="M260 276H285M344 287H374" fill="none" stroke="#E8C4B6" stroke-width="1.2"/>
+    <text x="150" y="279">Branch A → Target</text>
+    <text x="382" y="290">Branch B → Target</text>
   </g>
-  <g fill="#E9F8F5" stroke="#89C8BE">
-    <rect x="828" y="160" width="112" height="34" rx="6"/>
-    <rect x="698" y="253" width="112" height="34" rx="6"/>
-    <rect x="958" y="253" width="112" height="34" rx="6"/>
-    <rect x="828" y="344" width="112" height="34" rx="6"/>
-  </g>
-  <g font-size="14" fill="#0F172A" text-anchor="middle" font-weight="600">
-    <text x="314" y="182">Source</text><text x="884" y="182">Source</text>
-    <text x="184" y="275">Branch A</text><text x="754" y="275">Branch A</text>
-    <text x="444" y="275">Branch B</text><text x="1014" y="275">Branch B</text>
-    <text x="314" y="366">Target</text><text x="884" y="366">Target</text>
-  </g>
-  <g font-size="13" fill="#0F766E">
-    <text x="762" y="304">Branch A to Target</text>
-    <text x="886" y="304">Branch B to Target</text>
-  </g>
-  <rect x="616" y="426" width="216" height="32" rx="16" fill="#0F766E"/>
-  <rect x="844" y="426" width="92" height="32" rx="16" fill="#E9F8F5" stroke="#B7DDD6"/>
-  <g font-size="14" text-anchor="middle" font-weight="600">
-    <text x="724" y="447" fill="#FFFFFF">Best score 92.00</text>
-    <text x="890" y="447" fill="#0F766E">0 cv2</text>
+
+  <rect x="48" y="363" width="1104" height="37" rx="6" fill="#F3F0E8" stroke="#DDD7CA" stroke-width="1.1"/>
+  <path d="M329 374V389M624 374V389M910 374V389" fill="none" stroke="#DDD7CA" stroke-width="1.1"/>
+  <g class="mono" fill="#55524C" font-size="11" text-anchor="middle">
+    <text x="188" y="385">Orientation hard-gate (H&gt;W)</text>
+    <text x="476" y="385">Side-lane collision clearance</text>
+    <text x="767" y="385">Readback arrow verification</text>
+    <text x="1031" y="385" fill="#2B5E4E" font-weight="700">Best 92.00 pts</text>
   </g>
 </svg>
