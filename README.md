@@ -9,11 +9,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Bohrium%20G02%20Best-92.00%2F100-10B981?style=for-the-badge" alt="Bohrium G02 best score 92.00/100" />
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/OpenCV%20(cv2)-Zero%20Dependency-0EA5E9?style=for-the-badge" alt="Zero cv2 Dependency" />
-  <img src="https://img.shields.io/badge/Pytest-19%2F19%20Passed-22C55E?style=for-the-badge" alt="Pytest 19/19 Passed" />
-  <img src="https://img.shields.io/badge/Harbor%20Pack-9%20UTF--8%20Files%20%C2%B7%20129.2%20KB-6366F1?style=for-the-badge" alt="Harbor Pack Verified" />
+  <img src="https://img.shields.io/badge/Bohrium%20G02%20Best-92.00%2F100%20%C2%B7%205%2F5-2B5E4E?style=flat-square&labelColor=141413" alt="Bohrium G02 best score 92.00/100" />
+  <img src="https://img.shields.io/badge/Python-3.10%2B%20Zero%20cv2-55524C?style=flat-square&labelColor=141413" alt="Python 3.10+ Zero cv2" />
+  <img src="https://img.shields.io/badge/Pytest-19%2F19%20Passed-2B5E4E?style=flat-square&labelColor=141413" alt="Pytest 19/19 Passed" />
+  <img src="https://img.shields.io/badge/Harbor%20Pack-9%20UTF--8%20Files%20%C2%B7%20126.2%20KiB-C85D3E?style=flat-square&labelColor=141413" alt="Harbor Pack Verified" />
 </p>
 
 <p align="center">
@@ -24,6 +23,11 @@
   <a href="#verified-results">Verified Results</a> ·
   <a href="#repository-layout">Repository Layout</a>
 </p>
+
+```bash
+# 1-line offline demo (requires pillow, numpy, scipy; zero cv2)
+python -B examples/demo.py
+```
 
 ---
 
@@ -130,7 +134,7 @@ Official scores and leaderboard position are recorded separately below. The loca
 | **Latest official score** | **`90.00 / 100`** | [Attempt 153638](https://play.bohrium.com/api/attempts/153638), fifth submission (`5/5` used) |
 | **G02 leaderboard** | **`#6 / 19`** | [Public leaderboard snapshot, 2026-12-10 15:35 UTC+8](https://play.bohrium.com/api/leaderboard?challenge_id=challenge-1233bebf) |
 | **Automated Test Suite (`pytest -v`)** | **`19 / 19 PASSED`** | Covers `G02-R01` portrait reflow, portrait→landscape multi-schema branching, feedback cycle + inhibition T-bar + CJK, orientation failure gate, missing/corrupted PNG block, dual & `blueprint_only` prompt contracts, 7-node same-row zero overlap, leftward/infix parser, skip-layer side-lane clearance, reversed-arrow readback, preserved parenthesized labels, actual text bounds, shared-port separation, empty placeholder rejection, and execution with `cv2` and `matplotlib` disabled |
-| **Harbor Pack Preflight (`pack_check.py`)** | **`ok: true` (0 errors)** | **`9`** pure UTF-8 text files in `skill/`, **`129,224` bytes (`129.2 KB`)** total, `SKILL.md` = `112` lines, zero `__pycache__`/`.pyc`/binaries/symlinks/secrets/`cv2` |
+| **Harbor Pack Preflight (`pack_check.py`)** | **`ok: true` (0 errors)** | **`9`** pure UTF-8 text files in `skill/`, **`129,224` bytes (`126.2 KiB`)** total, `SKILL.md` = `112` lines, zero `__pycache__`/`.pyc`/binaries/symlinks/secrets/`cv2` |
 | **CLI End-to-End Demo (`examples/demo.py`)** | **Exit `0`** | Portrait `1200×1536` (`border_clip_ratio=0.0000`, `color_hist_cosine=1.000`), skip-layer clearance verified, wrong-orientation & reversed-arrow gates blocked |
 
 ### Version History
@@ -156,7 +160,7 @@ Strict separation keeps [`skill/`](skill/) 100% pure UTF-8 Harbor-compliant and 
 
 ```text
 bohr-g02-arrow-layout/
-├── skill/                                  # [LOCKED Harbor Submission Bundle — 9 pure UTF-8 text files, 129.2 KB]
+├── skill/                                  # [LOCKED Harbor Submission Bundle — 9 pure UTF-8 text files, 126.2 KiB]
 │   ├── SKILL.md                            # 5-step closed-loop entrypoint (114 lines)
 │   ├── SUBMISSION.md                       # Bohrium submission report (好任务 / 好作品 / 好效果)
 │   ├── GITHUB_URL.txt                      # Canonical repository URL
